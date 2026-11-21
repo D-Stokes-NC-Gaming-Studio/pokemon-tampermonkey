@@ -4,7 +4,7 @@
 // @connect     pokeapi.co
 // @connect     dstokesncstudio.com
 // @namespace   dstokesncstudio.com
-// @version     4.6.0.5
+// @version     4.7.0.0
 // @updateURL   https://raw.githubusercontent.com/D-Stokes-NC-Gaming-Studio/pokemon-tampermonkey/main/Pokemon%20Battle%20(Full%20Edition).user.js
 // @downloadURL https://raw.githubusercontent.com/D-Stokes-NC-Gaming-Studio/pokemon-tampermonkey/main/Pokemon%20Battle%20(Full%20Edition).user.js
 // @description Full version with XP, evolution, stats, sound, shop, battles, and walking partner — persistent across sites.
@@ -6418,6 +6418,7 @@ button .badge.bg-danger {
       if (def.ability === "sturdy" && !ig) { dmg = def.hp - 1; endured = `${pkmWho(b, def)} endured the hit with Sturdy!`; }
       else if (def.held === "focus-sash") { dmg = def.hp - 1; def.held = null; def.consumed = true; endured = `${pkmWho(b, def)} hung on using its Focus Sash!`; }
     }
+    if (!endured && dmg >= def.hp && def.held === "focus-band" && Math.random() < 0.1) { dmg = def.hp - 1; endured = `${pkmWho(b, def)} hung on using its Focus Band!`; }
     def.hp = Math.max(0, def.hp - dmg);
     pkmSyncGlobals(b);
     if (pkmMine(b, def)) { pkmSaveMonHP(def); animatePartnerHit(); } else animateHit();
@@ -6439,6 +6440,12 @@ button .badge.bg-danger {
     if (dmg > 0 && att.hp > 0) {
       if (att.held === "life-orb") await pkmHurt(b, att, att.maxHP / 10, `${who} lost some of its HP to its Life Orb!`);
       if (att.hp > 0 && att.held === "shell-bell") await pkmHeal(b, att, dmg / 8, `${who} restored HP with its Shell Bell!`);
+    }
+    // A type-resist berry that weakened this hit is used up (the damage was already halved in pkmDamage)
+    if (dmg > 0 && def.pendingBerry && def.held === def.pendingBerry) {
+      const bn = pkmItemName(def.held);
+      def.held = null; def.consumed = true; def.pendingBerry = null;
+      await pkmSay(b, `${pkmWho(b, def)}'s ${bn} weakened the hit!`, 800);
     }
     // Held items and abilities that react to being hit
     if (dmg > 0 && def.hp > 0) {
@@ -9402,8 +9409,16 @@ button .badge.bg-danger {
   }
 
   // ---------- Options: difficulty, speed, teams, damage calculator, battle logs, what's new ----------
-  const PKM_VERSION = "4.6";
+  const PKM_VERSION = "4.7";
   const PKM_CHANGES = [
+    ["4.7", "Co-op dungeon, safer trades, berries & items", [
+      "👥 Mystery Dungeon co-op: host a run, send the code to a friend, and walk the 5 floors together. Both of you see the same finds, traps and foes; if one faints the other carries on and you wake up at the next stairs. Prize: 1.5× coins, a Master Ball, an Ability Patch and rare berries (once per opening). Six quick reactions to send your partner.",
+      "🛡️ Trade safety: a GTS trade now has two steps. You make an offer, the owner sees both Pokémon (level, IV, nature, shiny) and confirms or declines. You can take your offer back until then. A declined Pokémon returns to its trainer's Home box.",
+      "⏳ New online accounts wait (24 hours by default) before they can trade, a limit of finished trades per day, and a limit on accounts made from one connection. Valuable Pokémon ask before a Wonder Trade.",
+      "🫐 34 new berries with real effects: Cheri, Chesto, Pecha, Rawst, Aspear and Persim cure problems, Figy-type berries heal, Liechi-type berries raise a stat, and 18 resist berries (Occa, Passho, Wacan and more) halve one super effective hit. All can be bought and grown in the Berry garden.",
+      "🎒 New items: Super, Hyper and Max Potion, Full Restore, Max Revive, Full Heal, X Defense, X Sp. Atk, X Sp. Def, X Speed (usable in battle), plus the Focus Band, Black Sludge, Toxic Orb and Flame Orb.",
+      "🔔 You get a message when someone makes an offer for your Pokémon and when your own offer is confirmed."
+    ]],
     ["4.6", "Pick 1 of 3 random starters", [
       "🔰 New trainers are offered 3 random starters from the main games (Bulbasaur to Quaxly) instead of the whole Pokédex.",
       "🔒 Your starter choice is final: the three are saved so you can't re-roll, and the Change starter button is gone.",
@@ -9699,7 +9714,7 @@ button .badge.bg-danger {
   setTimeout(() => {
     if (GM_getValue("pkm_seen_version", "") === PKM_VERSION) return;
     GM_setValue("pkm_seen_version", PKM_VERSION);
-    if (Object.keys(getObj(STORAGE.party) || {}).length) pkmToast("✨ Pokémon 4.6: new trainers now pick 1 of 3 random starters, and the choice is final. See Options → What's new.", 9000);
+    if (Object.keys(getObj(STORAGE.party) || {}).length) pkmToast("✨ Pokémon 4.7: co-op Mystery Dungeon, two-step safe trades, 35 berries and more items. See Options → What's new.", 9000);
   }, 6000);
 
   // ---------- Styles: map, explore, options ----------
@@ -11902,6 +11917,28 @@ button .badge.bg-danger {
     };
   }
 
+  /** Loads an image so it can be drawn on a canvas that is later exported. Sites like Pokémon Showdown send no CORS headers, so the image is downloaded through the userscript manager (which isn't subject to CORS) instead of with crossOrigin. Resolves with an Image, or null if it can't be loaded. */
+  function pkmCanvasImage(url) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (v) => { if (!done) { done = true; resolve(v); } };
+      try {
+        GM_xmlhttpRequest({
+          method: "GET", url, responseType: "blob", timeout: 15000,
+          onload: (r) => {
+            if (!(r.status >= 200 && r.status < 300) || !r.response) return finish(null);
+            const obj = URL.createObjectURL(r.response);
+            const img = new Image();
+            img.onload = () => { URL.revokeObjectURL(obj); finish(img); };
+            img.onerror = () => { URL.revokeObjectURL(obj); finish(null); };
+            img.src = obj;
+          },
+          onerror: () => finish(null),
+          ontimeout: () => finish(null),
+        });
+      } catch { finish(null); }
+    });
+  }
   // =====================================================================
   //  4.0 (part 2): gender + Masuda breeding, Pokérus, crafting bench,
   //  type challenge, habitat tracking, region quests with rivals, weekly
@@ -12220,19 +12257,16 @@ button .badge.bg-danger {
     g.fillStyle = "#fff"; g.font = "bold 30px sans-serif"; g.fillText(pkmTrainerName(), 40, 70);
     g.font = "20px sans-serif";
     g.fillText(`${look.title || k.name} · ${k.pts} rank points`, 40, 102);
-    await new Promise((res) => { const t = new Image(); t.crossOrigin = "anonymous"; t.onload = () => { try { g.drawImage(t, 480, 30, 120, 120); } catch {} res(); }; t.onerror = res; t.src = `${PKM_TRAINER_IMG}${look.sprite}.png`; });
+    { const t = await pkmCanvasImage(`${PKM_TRAINER_IMG}${look.sprite}.png`); if (t) try { g.drawImage(t, 480, 30, 120, 120); } catch {} }
     g.fillText(`Badges ${p._badges}/${PKM_GYMS.length} · Champions ${p._champs}/${PKM_REGIONS.length}`, 40, 134);
     g.fillText(`Pokédex ${p._dex} · Tower best ${p._towerBest || 0} · Caught ${p.caught || 0}`, 40, 164);
     const party = getObj(STORAGE.party) || {};
     const dexArr = getArr(STORAGE.pokedex) || [];
     const ids = Object.keys(party).slice(0, 6);
-    await Promise.all(ids.map((id, i) => new Promise((res) => {
-      const img = new Image();
-      img.crossOrigin = "anonymous";
-      img.onload = () => { try { g.drawImage(img, 40 + i * 96, 200, 96, 96); } catch {} res(); };
-      img.onerror = res;
-      img.src = pkmMonSprite(party[id], dexArr);
-    })));
+    await Promise.all(ids.map(async (id, i) => {
+      const img = await pkmCanvasImage(pkmMonSprite(party[id], dexArr));
+      if (img) try { g.drawImage(img, 40 + i * 96, 200, 96, 96); } catch {}
+    }));
     g.font = "14px sans-serif"; g.fillStyle = "rgba(255,255,255,.8)"; g.fillText(`Pokémon Battle (Full Edition) · ${new Date().toLocaleDateString()}`, 40, 325);
     try { return c.toDataURL("image/png"); } catch { return null; }
   }
@@ -13179,8 +13213,8 @@ button .badge.bg-danger {
     try {
       if (!pkmOnline()) return;
       if (pkmOnlineTab === "gts") {
-        const [a, b] = await Promise.all([pkmApi("trade_list", { species: pkmOnlineSearch }), pkmApi("trade_mine")]);
-        pkmOnlineData.gts = a.trades; pkmOnlineData.mine = b.trades;
+        const [a, b, th] = await Promise.all([pkmApi("trade_list", { species: pkmOnlineSearch }), pkmApi("trade_mine"), pkmApi("trade_theirs").catch(() => ({ trades: [] }))]);
+        pkmOnlineData.gts = a.trades; pkmOnlineData.mine = b.trades; pkmOnlineData.theirs = th.trades;
       } else if (pkmOnlineTab === "home") {
         pkmOnlineData.home = await pkmApi("home_list");
       } else {
@@ -13206,7 +13240,9 @@ button .badge.bg-danger {
       const opts = pkmSendOptions();
       body = `<div class="bag-sec"><span>Offer a Pokémon</span></div>
         <div class="pkm-btns"><select class="ol-give" aria-label="Pokémon to offer">${opts || `<option value="">No Pokémon to offer</option>`}</select><input class="ol-want" placeholder="Want (optional, e.g. eevee)" aria-label="Pokémon you want" maxlength="40"><button type="button" class="pkm-btn2 primary" data-a="offer" ${opts ? "" : "disabled"}>Put on the GTS</button></div>
-        ${(d.mine || []).length ? `<div class="bag-sec"><span>Your offers</span></div>${d.mine.map((t) => pkmShareCard(t.mon, t.status === "done" ? `<div class="ol-done">✅ Traded to ${pkmEsc(t.taker || "a trainer")} for ${pkmEsc(pkmShareLabel(t.got || { s: "?", l: 1 }))}</div><button type="button" class="pkm-btn2 primary" data-claim="${t.id}">Collect</button>` : `<div class="pkm-dim">${t.want ? `Wants ${pkmEsc(pkmCap(t.want))}` : "Any Pokémon"} · waiting</div><button type="button" class="pkm-btn2" data-cancel="${t.id}">Take back</button>`)).join("")}` : ""}
+        ${pkmTradeBanner()}
+        ${(d.mine || []).length ? `<div class="bag-sec"><span>Your offers</span></div>${d.mine.map((t) => pkmShareCard(t.mon, t.status === "done" ? `<div class="ol-done">✅ Traded to ${pkmEsc(t.taker || "a trainer")} for ${pkmEsc(pkmShareLabel(t.got || { s: "?", l: 1 }))}</div><button type="button" class="pkm-btn2 primary" data-claim="${t.id}">Collect</button>` : t.status === "pending" ? pkmTradePendingHtml(t) : `<div class="pkm-dim">${t.want ? `Wants ${pkmEsc(pkmCap(t.want))}` : "Any Pokémon"} · waiting</div><button type="button" class="pkm-btn2" data-cancel="${t.id}">Take back</button>`)).join("")}` : ""}
+        ${pkmTradeTheirsHtml()}
         <div class="bag-sec"><span>Offers from other trainers</span><span class="pkm-btns"><input class="ol-search" placeholder="Find a species" value="${pkmEsc(pkmOnlineSearch)}" aria-label="Find a species"><button type="button" class="pkm-btn2" data-a="search">🔎</button></span></div>
         ${(d.gts || []).length ? d.gts.map((t) => { const mineOpts = pkmSendOptions(t.want || ""); return pkmShareCard(t.mon, `<div class="pkm-dim">From ${pkmEsc(t.owner)} · ${t.want ? `wants ${pkmEsc(pkmCap(t.want))}` : "wants any Pokémon"}</div>
             <div class="pkm-btns"><select class="ol-pay" data-for="${t.id}" aria-label="Pokémon to give">${mineOpts || `<option value="">You don't have one</option>`}</select><button type="button" class="pkm-btn2 primary" data-take="${t.id}" ${mineOpts ? "" : "disabled"}>Trade</button></div>`); }).join("") : `<div class="pkm-dim">${d.gts ? "No offers right now. Put one up and check back later." : "Loading…"}</div>`}`;
@@ -13267,8 +13303,11 @@ button .badge.bg-danger {
           const id = P.querySelector(`.ol-pay[data-for="${tid}"]`).value;
           const p = pkmPackForSend(id);
           if (p.err) throw new Error(p.err);
+          const offered = (pkmOnlineData.gts || []).find((x) => x.id === tid) || ((pkmOnline2 && pkmOnline2.match && [...(pkmOnline2.match.fill || []), ...(pkmOnline2.match.wish || [])]) || []).find((x) => x.id === tid);
+          if (!pkmTradeAsk(p.mon, offered)) return;
           const r = await pkmApi("trade_accept", { id: tid, mon: p.mon });
           pkmRemoveMon(id);
+          if (r.pending) { pkmToast(`📨 Offer sent! ${pkmCap(p.mon.s)} is on hold until the owner confirms. You can take it back before then.`, 6000); await pkmOnlineRefresh(); return; }
           await pkmDeliver(r.mon, "trade");
           pkmTrack("trades"); playSound("evolve");
           pkmToast(`🔄 You traded ${pkmCap(p.mon.s)} for ${pkmShareLabel(r.mon)}!`, 5000);
@@ -15323,6 +15362,540 @@ button .badge.bg-danger {
     .pf-extra{align-items:center}.pf-bg{all:unset;cursor:pointer;width:28px;height:28px;border-radius:8px;box-shadow:inset 0 0 0 2px rgba(255,255,255,.3)}.pf-bg.on{outline:3px solid #ffcb05}
     .ss-tier.bonus{background:rgba(120,90,255,.14)}.ss-tier.bonus.can{outline-color:#9a7aff;background:rgba(120,90,255,.24)}
   `, "pkm-v45");
+  // =====================================================================
+  //  4.7: trade safety. A GTS trade is two steps (you make an offer, the
+  //  owner looks at both Pokémon and confirms), new accounts wait before
+  //  they can trade, and valuable Pokémon ask before Wonder Trade.
+  //  (The matching server rules are in server/poke/api/safety.php.)
+  // =====================================================================
+
+  /** One line about a shared Pokémon: nature, IV and ability, so a trade can be judged before it is made. */
+  function pkmTradeDetail(m) {
+    if (!m) return "";
+    const bits = [];
+    if (m.n) bits.push(`${pkmCap(m.n)} nature`);
+    if (Number.isFinite(+m.i)) bits.push(`IV ${+m.i}/31`);
+    if (m.a) bits.push(pkmCap(String(m.a).replace(/-/g, " ")));
+    return bits.join(" · ");
+  }
+  /** A rough "how much is this worth" so the game can warn when someone gives a lot more than they get. */
+  const pkmTradeWorth = (m) => (m ? (+m.l || 1) + (m.x ? 60 : 0) + (+m.i || 0) / 2 : 0);
+  function pkmTradeAsk(give, offered) {
+    const get = offered && offered.mon;
+    const lines = [`You give: ${pkmShareLabel(give)}${pkmTradeDetail(give) ? ` (${pkmTradeDetail(give)})` : ""}`];
+    if (get) lines.push(`You get: ${pkmShareLabel(get)}${pkmTradeDetail(get) ? ` (${pkmTradeDetail(get)})` : ""}`, `From: ${offered.owner || "a trainer"}`);
+    if (get && pkmTradeWorth(give) > pkmTradeWorth(get) * 1.4 + 10) lines.push("", "⚠️ You are giving a lot more than you get. Check the level, IV and shiny star.");
+    lines.push("", "The owner has to confirm too. Your Pokémon waits on the server until then, and you can take it back before they answer.", "", "Send this offer?");
+    try { return window.confirm(lines.join("\n")); } catch { return true; }
+  }
+
+  /** Waiting offers on one of your own GTS cards: the other trainer's Pokémon, with Confirm / Decline. */
+  function pkmTradePendingHtml(t) {
+    const g = t.got || { s: "?", l: 1 };
+    return `<div class="ol-pend">📨 <b>${pkmEsc(t.taker || "A trainer")}</b> offers <img class="ol-mini" src="${pkmEsc(pkmShareSprite(g))}" alt=""><b>${pkmEsc(pkmShareLabel(g))}</b></div>
+      <div class="pkm-dim">${pkmEsc(pkmTradeDetail(g))}</div>
+      <div class="pkm-btns"><button type="button" class="pkm-btn2 primary" data-tconfirm="${t.id}">✅ Confirm trade</button><button type="button" class="pkm-btn2" data-tdecline="${t.id}">✖ Decline</button></div>
+      <div class="pkm-dim">Check the level, IV and shiny star first. If you decline, they get their Pokémon back and your offer opens again.</div>`;
+  }
+  /** The trades where you were the one making the offer. */
+  function pkmTradeTheirsHtml() {
+    const th = pkmOnlineData.theirs || [];
+    if (!th.length) return "";
+    return `<div class="bag-sec"><span>Offers you made</span></div>${th.map((t) => pkmShareCard(t.gave || { s: "?", l: 1 }, t.status === "done"
+      ? `<div class="ol-done">✅ ${pkmEsc(t.owner)} confirmed! You get ${pkmEsc(pkmShareLabel(t.get || { s: "?", l: 1 }))}</div><button type="button" class="pkm-btn2 primary" data-tclaim="${t.id}">Collect</button>`
+      : `<div class="pkm-dim">⏳ Waiting for ${pkmEsc(t.owner)} to confirm. In return you'd get ${pkmEsc(pkmShareLabel(t.get || { s: "?", l: 1 }))}</div><button type="button" class="pkm-btn2" data-twithdraw="${t.id}">Take back</button>`)).join("")}`;
+  }
+  function pkmTradeBanner() {
+    const r = pkmOnlineData.rules;
+    if (!r) return "";
+    const left = Math.max(0, r.waitSeconds - Math.floor((Date.now() - r.at) / 1000));
+    if (left > 0) {
+      const mins = Math.ceil(left / 60), h = Math.floor(mins / 60), m = mins % 60;
+      return `<div class="bag-msg ol-wait">⏳ New account: trading opens in ${h ? `${h} h ` : ""}${m} min. This stops scams and duplicate accounts. Home, ranks and live battles already work.</div>`;
+    }
+    return r.maxPerDay ? `<div class="pkm-dim ol-rules">🛡️ Trades are confirmed by both players. Finished trades today: ${r.usedToday}/${r.maxPerDay}.</div>` : "";
+  }
+
+  {
+    const rf = pkmOnlineRefresh;
+    pkmOnlineRefresh = async function () {
+      const out = await rf.apply(this, arguments);
+      if (pkmOnline() && (pkmOnlineTab === "gts" || pkmOnlineTab === "wonder") && (!pkmOnlineData.rules || Date.now() - pkmOnlineData.rules.at > 60000)) {
+        try { pkmOnlineData.rules = { ...(await pkmApi("trade_rules")), at: Date.now() }; } catch { pkmOnlineData.rules = null; }
+      }
+      return out;
+    };
+    const dr = pkmDrawOnline;
+    pkmDrawOnline = function () {
+      const out = dr.apply(this, arguments);
+      const P = pkmOnlinePanel;
+      if (P && pkmOnline() && pkmOnlineTab === "wonder") {
+        const b = pkmTradeBanner(), body = P.querySelector(".lk-body");
+        if (b && body && !body.querySelector(".ol-wait,.ol-rules")) body.insertAdjacentHTML("afterbegin", b);
+      }
+      return out;
+    };
+    const oo = pkmOpenOnline;
+    pkmOpenOnline = async function () {
+      const out = oo.apply(this, arguments);
+      const P = pkmOnlinePanel;
+      if (P && !P._trBound) { P._trBound = true; P.addEventListener("click", pkmTradeClick); }
+      return out;
+    };
+    const ws = pkmWonderSend;
+    pkmWonderSend = async function (id) {
+      const p = pkmPackForSend(id);
+      if (!p.err && (p.mon.x || p.mon.l >= 50)) {
+        let go = true;
+        try { go = window.confirm(`Wonder Trade ${pkmShareLabel(p.mon)}?\n\nYou get a random Pokémon from another trainer, and this one is gone for good. It could be worth a lot more than what you get back.`); } catch {}
+        if (!go) return;
+      }
+      return ws.apply(this, arguments);
+    };
+  }
+  function pkmTradeClick(e) {
+    const g = (k) => e.target.closest(`[${k}]`);
+    if (g("data-tconfirm")) {
+      const id = +g("data-tconfirm").dataset.tconfirm;
+      return pkmOnlineDo(async () => { await pkmApi("trade_confirm", { id }); pkmToast("✅ Trade confirmed. Collect your new Pokémon in 'Your offers'.", 4500); await pkmOnlineRefresh(); });
+    }
+    if (g("data-tdecline")) {
+      const id = +g("data-tdecline").dataset.tdecline;
+      return pkmOnlineDo(async () => { await pkmApi("trade_decline", { id }); pkmToast("Declined. They got their Pokémon back, and your offer is open again.", 4500); await pkmOnlineRefresh(); });
+    }
+    if (g("data-twithdraw")) {
+      const id = +g("data-twithdraw").dataset.twithdraw;
+      return pkmOnlineDo(async () => { const r = await pkmApi("trade_withdraw", { id }); await pkmDeliver(r.mon, "trade"); pkmToast(`${pkmCap(r.mon.s)} came back to you.`); await pkmOnlineRefresh(); });
+    }
+    if (g("data-tclaim")) {
+      const id = +g("data-tclaim").dataset.tclaim;
+      return pkmOnlineDo(async () => {
+        const r = await pkmApi("trade_taker_claim", { id });
+        await pkmDeliver(r.mon, "trade");
+        pkmTrack("trades"); playSound("evolve");
+        pkmToast(`🔄 ${r.from || "A trainer"} traded you ${pkmShareLabel(r.mon)}!`, 5000);
+        await pkmOnlineRefresh();
+      });
+    }
+  }
+
+  /** Tells the player when someone makes an offer for their Pokémon, and when their own offer was confirmed. */
+  async function pkmTradeWatch() {
+    if (!pkmOnline()) return;
+    if (document.hidden && GM_getValue("pkm_push", "false") !== "true") return;
+    try {
+      const [t, th] = await Promise.all([pkmApi("trade_mine"), pkmApi("trade_theirs")]);
+      const seen = new Set(pkmJSON("pkm_trade_seen", []));
+      const fresh = [
+        ...t.trades.filter((x) => x.status === "pending").map((x) => [`p${x.id}`, "📨 Trade offer waiting!", `${x.taker || "A trainer"} offers ${pkmShareLabel(x.got || { s: "?", l: 1 })} for your ${pkmCap(x.mon.s)}. Open 🌐 Online to answer.`, "gts"]),
+        ...th.trades.filter((x) => x.status === "done").map((x) => [`d${x.id}`, "✅ Trade confirmed!", `${x.owner} confirmed. Collect ${pkmShareLabel(x.get || { s: "?", l: 1 })} in 🌐 Online.`, "gts"]),
+      ].filter(([k]) => !seen.has(k));
+      fresh.forEach(([k]) => seen.add(k));
+      pkmSave("pkm_trade_seen", [...seen].slice(-200));
+      fresh.slice(0, 3).forEach(([, a, b, tab]) => pkmPushNotify(a, b, tab));
+    } catch {}
+  }
+  setTimeout(pkmTradeWatch, 11000);
+  setInterval(pkmTradeWatch, 120000);
+
+  pkmStyle(`
+    .ol-pend{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:4px 0}
+    .ol-mini{width:34px;height:34px;image-rendering:pixelated;vertical-align:middle}
+    .ol-wait{background:rgba(255,203,5,.14);border:1px solid rgba(255,203,5,.4)}
+    .ol-rules{margin:4px 0}
+  `);
+  // =====================================================================
+  //  4.7: Mystery Dungeon co-op. Two players walk the same dungeon: the
+  //  server picks what happens next (so both see the same thing), each
+  //  game fights its own battles and reports won / lost / ran, and the
+  //  server hands out the prize. (Server side: server/poke/api/coop.php.)
+  // =====================================================================
+  const PKM_COOP_EMOTES = ["👍", "❤️", "😮", "😂", "⚡", "🆘"];
+  let pkmCoopState = null;   // the last answer from the server
+  let pkmCoopErr = "";
+  let pkmCoopFighting = false;
+  let pkmCoopBusy = false;
+  const pkmCoopLocal = () => pkmJSON("pkm_coop", null);
+  const pkmCoopLevel = () => pkmClamp(pkmAreaLevel(), 5, MAX_LEVEL);
+
+  async function pkmCoopStart(role, code) {
+    if (!pkmOnline()) await pkmOnlineLogin();
+    const r = role === "host" ? await pkmApi("coop_create", { lvl: pkmCoopLevel() }) : await pkmApi("coop_join", { code, lvl: pkmCoopLevel() });
+    healPokemon();
+    pkmSave("pkm_coop", { id: r.id, code: r.code || String(code || "").toUpperCase(), role, n: 0, rev: 0, down: false, fightN: 0 });
+    pkmCoopState = null;
+    pkmCoopErr = "";
+  }
+  function pkmCoopForget() { GM_deleteValue("pkm_coop"); pkmCoopState = null; pkmCoopErr = ""; }
+
+  /** Applies a server answer once: finds, traps and springs, stairs, and the start of a fight. */
+  function pkmCoopApply(L, s) {
+    pkmCoopState = s;
+    const fresh = (s.events || []).filter((e) => e.n > L.n);
+    for (const ev of fresh) {
+      if (ev.kind === "item") pkmApplyServerReward(0, [ev.item]);
+      else if (ev.kind === "trap") pkmHealShare(ev.pct, true);
+      else if (ev.kind === "spring") pkmHealShare(ev.pct);
+      L.n = Math.max(L.n, ev.n);
+    }
+    if (s.rev > L.rev) { if (L.down) pkmHealShare(0.5); L.rev = s.rev; }
+    L.down = !!s.down;
+    const last = (s.events || [])[s.events.length - 1];
+    const fighting = s.status === "live" && s.phase === "fight" && !s.down && s.myRes === null && last && (last.kind === "battle" || last.kind === "boss");
+    let start = null;
+    if (fighting && !battlePanel && !pkmCoopFighting) {
+      if (L.fightN < s.n) { L.fightN = s.n; start = last; }
+      else pkmApi("coop_report", { id: L.id, n: s.n, res: "ran" }).catch(() => {});   // this page lost the fight (reload): it counts as backing away
+    }
+    pkmSave("pkm_coop", L);
+    if (start) pkmCoopStartFight(L, start);
+  }
+
+  function pkmCoopStartFight(L, ev) {
+    pkmAddSteps(15);
+    pkmCoopFighting = true;
+    pkmPostBattle = async () => {
+      pkmCoopFighting = false;
+      const r = pkmLastResult;
+      const res = r === "Lost" ? "lost" : r === "Caught" ? "caught" : r === "Won" ? "won" : "ran";
+      try { pkmCoopState = await pkmApi("coop_report", { id: L.id, n: ev.n, res }); } catch (e) { pkmCoopErr = e.message; }
+      pkmOpenDungeon();
+    };
+    pkmForcedWild = { name: ev.foe, level: ev.lvl };
+    pkmCloseDungeon();
+    openBattle();
+    if (!battlePanel) {
+      pkmForcedWild = null; pkmPostBattle = null; pkmCoopFighting = false;
+      pkmApi("coop_report", { id: L.id, n: ev.n, res: "ran" }).catch(() => {});
+      pkmOpenDungeon();
+    }
+  }
+
+  async function pkmCoopPoll() {
+    const L = pkmCoopLocal();
+    if (!L || pkmCoopBusy || pkmCoopFighting) return;
+    pkmCoopBusy = true;
+    try {
+      const s = await pkmApi("coop_get", { id: L.id });
+      pkmCoopErr = "";
+      pkmCoopApply(pkmCoopLocal() || L, s);
+    } catch (e) {
+      pkmCoopErr = e.message;
+      if (/gone|not found/i.test(e.message)) pkmCoopForget();
+    } finally { pkmCoopBusy = false; }
+    if (pkmDungeonPanel && !pkmCoopFighting) pkmCoopDraw();
+  }
+  // While the dungeon panel is open we poll; during a battle we only say "still here" so the partner doesn't think we left.
+  setInterval(() => {
+    const L = pkmCoopLocal();
+    if (!L) return;
+    if (pkmCoopFighting) { pkmApi("coop_get", { id: L.id }).catch(() => {}); return; }
+    if (pkmDungeonPanel) pkmCoopPoll();
+  }, 3000);
+
+  function pkmCoopDraw() {
+    const P = pkmDungeonPanel, L = pkmCoopLocal();
+    if (!P || !L) return;
+    const s = pkmCoopState;
+    const bg = "background:linear-gradient(180deg,#2a1f4a,#4b3a7a 45%,#3a2c5e 46%,#1f1638)";
+    const log = (s && s.log ? s.log : []).slice(-4).map((x) => `<div>${pkmEsc(x)}</div>`).join("");
+    let body;
+    if (!s) {
+      body = `<p class="pkm-dim">${pkmEsc(pkmCoopErr || "Connecting to your partner…")}</p><div class="pkm-btns"><button type="button" class="pkm-btn2" data-cp="leave">🚪 Cancel</button></div>`;
+    } else if (s.status === "wait") {
+      body = `<p>Share this code with a friend. They enter it under <b>Mystery Dungeon → Co-op</b>.</p>
+        <div class="cp-code-big" aria-label="Your co-op code">${pkmEsc(s.code)}</div>
+        <div class="pkm-dim">Waiting for a partner to join… (the code works for 15 minutes)</div>
+        <div class="pkm-btns"><button type="button" class="pkm-btn2 primary" data-cp="copy">📋 Copy code</button><button type="button" class="pkm-btn2" data-cp="leave">🚪 Cancel</button></div>`;
+    } else if (s.status === "won") {
+      body = `<div class="pkb-field sf-field" style="${bg}"><div class="sf-grass">🏆✨🏆</div></div><div class="cp-log">${log}</div>
+        <p>You and ${pkmEsc(s.partner || "your partner")} cleared the Mystery Dungeon together!</p>
+        <div class="pkm-btns"><button type="button" class="pkm-btn2 primary" data-cp="claim">🎁 Collect the prize</button></div>`;
+    } else if (s.status === "over") {
+      body = `<div class="cp-log">${log || "<div>The run is over.</div>"}</div><div class="pkm-btns"><button type="button" class="pkm-btn2 primary" data-cp="end">OK</button></div>`;
+    } else {
+      const boss = s.floor >= s.floors && s.step >= 2;
+      const waitingPartner = s.phase === "fight" && s.myRes !== null;
+      const note = s.down ? `😵 You fainted. ${pkmEsc(s.partner)} leads until the next stairs, then you wake up.`
+        : s.phase === "fight" ? (waitingPartner ? `⏳ Waiting for ${pkmEsc(s.partner)} to finish their battle…` : "⚔️ A battle is starting…")
+        : s.partnerLeft ? `📴 ${pkmEsc(s.partner)} left. You carry on alone.` : s.partnerDown ? `😵 ${pkmEsc(s.partner)} fainted. They wake up at the next stairs.` : "";
+      const can = s.phase === "walk" && !s.down;
+      body = `<div class="sf-bar"><span>Floor <b>${s.floor}</b>/${s.floors}</span><span>Steps <b>${s.step}</b>/3</span><span>👥 ${pkmEsc(s.me)} + ${pkmEsc(s.partner || "?")}</span></div>
+        <div class="pkb-field sf-field" style="${bg}"><div class="sf-grass">🌀🕯️🌀🕯️🌀</div>${s.emote ? `<div class="cp-emote" aria-live="polite">${PKM_COOP_EMOTES[s.emote.e] || "👍"} <small>${pkmEsc(s.partner)}</small></div>` : ""}</div>
+        <div class="cp-log" aria-live="polite">${log}</div>
+        ${note ? `<div class="pkb-msg">${note}</div>` : ""}
+        <div class="pk-controls pkb-controls sf-ctl"><button type="button" class="pk-btn pkb-act sf-walk" data-cp="go" ${can ? "" : "disabled"}><div class="pk-ico">👣</div><div class="pk-label">${boss ? "Face the guardian" : "Go deeper"}</div></button><button type="button" class="pk-btn pkb-act" data-cp="leave"><div class="pk-ico">🚪</div><div class="pk-label">Leave</div></button></div>
+        <div class="cp-emotes" role="group" aria-label="Reactions">${PKM_COOP_EMOTES.map((e, i) => `<button type="button" class="pkm-btn2" data-cp="emote" data-e="${i}" aria-label="Reaction ${e}">${e}</button>`).join("")}</div>`;
+    }
+    P.innerHTML = `${pkmPanelHead("🌀 Mystery Dungeon · Co-op", "dg-head")}<div class="sf-body">${pkmCoopErr && s ? `<div class="bag-msg ol-err">⚠️ ${pkmEsc(pkmCoopErr)}</div>` : ""}${body}</div>`;
+  }
+
+  async function pkmCoopClick(e) {
+    const b = e.target.closest("[data-cp]");
+    if (!b) return;
+    const a = b.dataset.cp, P = pkmDungeonPanel, L = pkmCoopLocal();
+    try {
+      if (a === "host") await pkmCoopStart("host");
+      else if (a === "join") {
+        const code = String(P.querySelector(".cp-code")?.value || "").trim();
+        if (!code) throw new Error("Type your friend's code first.");
+        await pkmCoopStart("guest", code);
+      } else if (a === "go" && L) {
+        pkmCoopErr = "";
+        const r = await pkmApi("coop_go", { id: L.id });
+        pkmCoopApply(pkmCoopLocal() || L, r);
+        if (pkmCoopFighting) return;
+      } else if (a === "leave" && L) {
+        pkmApi("coop_leave", { id: L.id }).catch(() => {});
+        pkmCoopForget();
+        pkmToast("You left the co-op dungeon.");
+      } else if (a === "end") pkmCoopForget();
+      else if (a === "copy" && pkmCoopState) navigator.clipboard?.writeText(pkmCoopState.code).then(() => pkmToast("Code copied."), () => pkmToast("Press Ctrl+C to copy."));
+      else if (a === "emote" && L) pkmApi("coop_emote", { id: L.id, e: +b.dataset.e }).catch(() => {});
+      else if (a === "claim" && L) {
+        const r = await pkmApi("coop_claim", { id: L.id });
+        const got = pkmApplyServerReward(r.coins, r.items);
+        pkmTrack("dungeons"); pkmTrack("coopDungeons");
+        playSound("evolve");
+        pkmToast(`🌀 Co-op prize: ${got}!`, 6000);
+        pkmCoopForget();
+      }
+    } catch (err) { pkmCoopErr = err.message || String(err); if (a === "host" || a === "join") pkmCoopForget(); }
+    if (a === "emote") return;
+    pkmOpenDungeon();
+  }
+
+  {
+    const od = pkmOpenDungeon;
+    pkmOpenDungeon = function () {
+      const out = od.apply(this, arguments);
+      const P = pkmDungeonPanel;
+      if (!P) return out;
+      if (!P._cpBound) { P._cpBound = true; P.addEventListener("click", pkmCoopClick); }
+      if (pkmCoopLocal()) { pkmCoopDraw(); pkmCoopPoll(); return out; }
+      const body = P.querySelector(".sf-body");
+      if (body && !pkmDungeon().active) {
+        body.insertAdjacentHTML("beforeend", `<div class="bag-sec"><span>👥 Co-op</span></div>
+          <p class="pkm-dim">Walk the dungeon with a friend: same floors, finds shared by both of you, and a bigger prize (1.5× coins, a Master Ball, an Ability Patch and rare berries). If one of you faints the other carries on, and you wake up at the next stairs. One co-op clear per opening.</p>
+          ${pkmCoopErr ? `<div class="bag-msg ol-err">⚠️ ${pkmEsc(pkmCoopErr)}</div>` : ""}
+          <div class="pkm-btns"><button type="button" class="pkm-btn2 primary" data-cp="host" ${pkmDungeonOpen() ? "" : "disabled"}>👥 Host a run</button><input class="cp-code" placeholder="Friend's code" maxlength="8" aria-label="Co-op code" style="width:9em;text-transform:uppercase"><button type="button" class="pkm-btn2" data-cp="join" ${pkmDungeonOpen() ? "" : "disabled"}>Join</button></div>`);
+      }
+      return out;
+    };
+  }
+
+  pkmStyle(`
+    .cp-code-big{font-size:2.2em;letter-spacing:.25em;font-weight:800;text-align:center;margin:10px 0;padding:8px;border-radius:12px;background:rgba(255,255,255,.08);user-select:all}
+    .cp-log{margin:6px 16px;padding:6px 10px;border-radius:10px;background:rgba(0,0,0,.2);font-size:90%;display:grid;gap:2px;min-height:2.6em}
+    .pkm-dungeon .sf-field{position:relative}
+    .cp-emotes{display:flex;gap:6px;justify-content:center;margin:8px 16px;flex-wrap:wrap}
+    .cp-emote{position:absolute;right:12px;top:8px;font-size:2em;animation:cpPop .4s ease-out}.cp-emote small{font-size:.4em;opacity:.8}
+    @keyframes cpPop{from{transform:scale(.4);opacity:0}to{transform:scale(1);opacity:1}}
+  `);
+  // =====================================================================
+  //  4.7: more items. 34 new berries with real battle effects (status cures,
+  //  HP and stat berries, 18 type-resist berries), more held items, the
+  //  bigger healing items and the other X items. Everything is sold in the
+  //  PokéMart, the berries also grow in the Berry garden.
+  // =====================================================================
+  const pkmItemName = (img) => (PKM_ITEMS.find((i) => i.img === img) || {}).name || pkmCap(img);
+
+  // ---------- Berries ----------
+  /** status berries: img, name, status they cure, price */
+  const PKM_CURE_BERRIES = [["cheri-berry", "Cheri Berry", "par", "paralysis"], ["chesto-berry", "Chesto Berry", "slp", "sleep"], ["pecha-berry", "Pecha Berry", "psn", "poison"],
+    ["rawst-berry", "Rawst Berry", "brn", "a burn"], ["aspear-berry", "Aspear Berry", "frz", "freezing"]];
+  const PKM_CURE = Object.fromEntries(PKM_CURE_BERRIES.map(([k, , s]) => [k, s]));
+  const PKM_HEAL3 = [["figy-berry", "Figy Berry"], ["wiki-berry", "Wiki Berry"], ["mago-berry", "Mago Berry"], ["aguav-berry", "Aguav Berry"], ["iapapa-berry", "Iapapa Berry"]];
+  const PKM_STAT_BERRIES = { "liechi-berry": ["atk", "Attack", "Liechi Berry"], "ganlon-berry": ["def", "Defense", "Ganlon Berry"], "salac-berry": ["spe", "Speed", "Salac Berry"], "petaya-berry": ["spa", "Sp. Atk", "Petaya Berry"], "apicot-berry": ["spd", "Sp. Def", "Apicot Berry"] };
+  /** berry → the type of move it weakens (once, when the move is super effective; Chilan weakens any Normal move) */
+  const PKM_RESIST = { "occa-berry": "fire", "passho-berry": "water", "wacan-berry": "electric", "rindo-berry": "grass", "yache-berry": "ice", "chople-berry": "fighting", "kebia-berry": "poison",
+    "shuca-berry": "ground", "coba-berry": "flying", "payapa-berry": "psychic", "tanga-berry": "bug", "charti-berry": "rock", "kasib-berry": "ghost", "haban-berry": "dragon", "colbur-berry": "dark",
+    "babiri-berry": "steel", "roseli-berry": "fairy", "chilan-berry": "normal" };
+  {
+    const heldCard = (img, name, price, desc) => PKM_ITEMS.push({ img, name, key: `pkm_item_${img}`, price, cat: "held", desc: `${desc} Give it to a Pokémon in the Bag.` });
+    for (const [img, name, , txt] of PKM_CURE_BERRIES) { heldCard(img, name, 100, `Cures ${txt} the moment the holder gets it. Used up.`); PKM_BERRIES.push([img, name, 450]); }
+    heldCard("persim-berry", "Persim Berry", 100, "Cures confusion. Used up."); PKM_BERRIES.push(["persim-berry", "Persim Berry", 450]);
+    for (const [img, name] of PKM_HEAL3) { heldCard(img, name, 300, "Restores 1/3 of max HP when HP drops to 1/4 or less. Used up."); PKM_BERRIES.push([img, name, 600]); }
+    for (const [img, [, label, name]] of Object.entries(PKM_STAT_BERRIES)) { heldCard(img, name, 800, `Raises ${label} by one stage when HP drops to 1/4 or less. Used up.`); PKM_BERRIES.push([img, name, 900]); }
+    for (const [img, type] of Object.entries(PKM_RESIST)) {
+      const name = pkmCap(img);
+      heldCard(img, name, 350, type === "normal" ? "Halves the damage of one Normal move. Used up." : `Halves the damage of one super effective ${pkmCap(type)} move. Used up.`);
+      PKM_BERRIES.push([img, name, 750]);
+    }
+    // other held items with a battle effect
+    heldCard("focus-band", "Focus Band", 900, "10% chance to hang on with 1 HP when a hit would faint the holder.");
+    heldCard("black-sludge", "Black Sludge", 1500, "Poison types restore 1/16 of their max HP each turn. Other Pokémon lose 1/8.");
+    heldCard("toxic-orb", "Toxic Orb", 800, "Poisons the holder at the end of the turn (good with Guts or Poison Heal).");
+    heldCard("flame-orb", "Flame Orb", 800, "Burns the holder at the end of the turn (good with Guts).");
+  }
+
+  {
+    // status berries: the moment a status lands
+    const ss = pkmSetStatus;
+    pkmSetStatus = async function (b, m, ail) {
+      await ss.apply(this, arguments);
+      if (m && m.hp > 0 && m.status && m.status === ail && PKM_CURE[m.held] === ail) {
+        const nm = pkmItemName(m.held);
+        m.status = null; m.held = null; m.consumed = true;
+        await pkmSay(b, `${pkmWho(b, m)}'s ${nm} cured it!`, 750);
+      }
+    };
+    // confusion, low-HP berries and anything missed above
+    const pb = pkmBerry;
+    pkmBerry = async function (b, m) {
+      if (m && m.hp > 0 && m.held) {
+        const h = m.held, who = pkmWho(b, m), nm = pkmItemName(h);
+        const eat = () => { m.held = null; m.consumed = true; };
+        if (PKM_CURE[h] && m.status === PKM_CURE[h]) { eat(); m.status = null; await pkmSay(b, `${who}'s ${nm} cured it!`, 750); }
+        else if (h === "persim-berry" && m.confused > 0) { eat(); m.confused = 0; await pkmSay(b, `${who}'s Persim Berry snapped it out of confusion!`, 750); }
+        else if (PKM_HEAL3.some(([k]) => k === h) && m.hp <= m.maxHP / 4) {
+          eat();
+          const heal = Math.min(Math.floor(m.maxHP / 3), m.maxHP - m.hp);
+          m.hp += heal;
+          if (pkmMine(b, m)) pkmSaveMonHP(m);
+          pkmSyncGlobals(b);
+          await pkmSay(b, `${who} ate its ${nm} and restored ${heal} HP!`, 850, { side: pkmMine(b, m) ? "me" : "foe", text: `+${heal}` });
+        } else if (PKM_STAT_BERRIES[h] && m.hp <= m.maxHP / 4) {
+          eat();
+          await pkmSay(b, `${who} ate its ${nm}!`, 700);
+          await pkmApplyStages(b, m, [[PKM_STAT_BERRIES[h][0], 1]], m);
+        }
+      }
+      return pb.apply(this, arguments);
+    };
+    // type-resist berries halve the hit; the berry is used up in pkmHit (see the "pendingBerry" lines there)
+    const pd = pkmDamage;
+    pkmDamage = function (att, def, mv, b) {
+      const r = pd.apply(this, arguments);
+      if (def) def.pendingBerry = null;
+      const t = def && PKM_RESIST[def.held];
+      if (r && t && mv && mv.type === t && r.dmg > 0 && (r.eff > 1 || t === "normal")) { r.dmg = Math.max(1, Math.floor(r.dmg / 2)); def.pendingBerry = def.held; }
+      return r;
+    };
+    // end-of-turn held items
+    const eot = pkmEndOfTurn;
+    pkmEndOfTurn = async function (b) {
+      const out = await eot.apply(this, arguments);
+      if (!pkmAlive(b)) return out;
+      for (const m of pkmActive(b)) {
+        if (!m || m.hp <= 0) continue;
+        const who = pkmWho(b, m);
+        if (m.held === "black-sludge") {
+          if (m.types.includes("poison")) await pkmHeal(b, m, m.maxHP / 16, `${who} restored a little HP using its Black Sludge!`);
+          else await pkmHurt(b, m, m.maxHP / 8, `${who} was hurt by its Black Sludge!`);
+        }
+        if (m.hp > 0 && !m.status && m.held === "toxic-orb") await pkmSetStatus(b, m, "psn");
+        if (m.hp > 0 && !m.status && m.held === "flame-orb") await pkmSetStatus(b, m, "brn");
+      }
+      return out;
+    };
+  }
+
+  // ---------- Healing and battle items ----------
+  /** img → [share of max HP, at least, cures status too] */
+  const PKM_HEAL_ITEMS = { "super-potion": [0.5, 50, false], "hyper-potion": [0.75, 100, false], "max-potion": [1, 0, false], "full-restore": [1, 0, true] };
+  /** img → [stage key, label] */
+  const PKM_X_ITEMS = { "x-defense": ["def", "Defense"], "x-sp-atk": ["spa", "Sp. Atk"], "x-sp-def": ["spd", "Sp. Def"], "x-speed": ["spe", "Speed"] };
+  {
+    const add = (img, name, price, cat, desc, use) => PKM_ITEMS.push({ img, name, key: `pkm_item_${img}`, price, cat, desc, ...(use ? { use } : {}) });
+    add("super-potion", "Super Potion", 40, "medicine", "Restores 50% of max HP (at least 50). Use it in the Bag or in battle.", "heal:super-potion");
+    add("hyper-potion", "Hyper Potion", 100, "medicine", "Restores 75% of max HP (at least 100). Use it in the Bag or in battle.", "heal:hyper-potion");
+    add("max-potion", "Max Potion", 200, "medicine", "Fully restores HP. Use it in the Bag or in battle.", "heal:max-potion");
+    add("full-restore", "Full Restore", 350, "medicine", "Fully restores HP and cures status problems. Use it in the Bag or in battle.", "heal:full-restore");
+    add("max-revive", "Max Revive", 300, "medicine", "Revives a fainted partner with full HP.", "maxrevive");
+    add("full-heal", "Full Heal", 60, "medicine", "Cures a status problem or confusion. Use it in battle.");
+    add("x-defense", "X Defense", 40, "battle", "+1 Defense for one battle. Use it in battle.");
+    add("x-sp-atk", "X Sp. Atk", 40, "battle", "+1 Sp. Atk for one battle. Use it in battle.");
+    add("x-sp-def", "X Sp. Def", 40, "battle", "+1 Sp. Def for one battle. Use it in battle.");
+    add("x-speed", "X Speed", 40, "battle", "+1 Speed for one battle. Use it in battle.");
+  }
+  {
+    const pui = pkmUseItem;
+    pkmUseItem = function (kind) {
+      const k = String(kind || "");
+      if (k.startsWith("heal:")) {
+        const img = k.slice(5), h = PKM_HEAL_ITEMS[img], key = `pkm_item_${img}`;
+        if (!h) return;
+        const s = activeStats();
+        if (getInt(key) <= 0) return pkmToast(`No ${pkmItemName(img)} left`);
+        if (s.currentHP <= 0) return pkmToast("Your partner fainted. Use a Revive first.");
+        if (s.currentHP >= s.hp) return pkmToast("Your partner already has full HP");
+        setInt(key, getInt(key) - 1);
+        pkmQuest("potion");
+        s.currentHP = Math.min(s.hp, s.currentHP + Math.max(h[1], Math.round(s.hp * h[0])));
+        setActiveStats(s);
+        setHP(s.currentHP);
+        pkmToast(`💚 HP is now ${s.currentHP}/${s.hp}`);
+        pkmReact("heart");
+        playSound("heal");
+        return;
+      }
+      if (k === "maxrevive") {
+        const s = activeStats();
+        if (getInt("pkm_item_max-revive") <= 0) return pkmToast("No Max Revives left");
+        if (s.currentHP > 0) return pkmToast("Your partner hasn't fainted");
+        setInt("pkm_item_max-revive", getInt("pkm_item_max-revive") - 1);
+        s.currentHP = s.hp;
+        setActiveStats(s);
+        setHP(s.currentHP);
+        pkmToast(`💚 HP is now ${s.currentHP}/${s.hp}`);
+        pkmReact("heart");
+        playSound("heal");
+        return;
+      }
+      return pui.apply(this, arguments);
+    };
+    /** The new items in the battle bag (single battles). */
+    const owned = (img) => getInt(`pkm_item_${img}`);
+    function pkmBattleItemsMore() {
+      const b = pkb, row = battlePanel && battlePanel.querySelector(".pk-ballpick");
+      if (!b || !row) return;
+      const cancel = row.querySelector('[data-item="cancel"]');
+      const btn = (img, disabled) => `<button type="button" class="pk-ball-opt" data-item="xi:${img}" ${disabled ? "disabled" : ""}><img src="${PKM_ITEM_IMG}${img}.png" alt=""><span>${pkmItemName(img)}</span><b>×${owned(img)}</b></button>`;
+      const hurt = b.me.hp < b.me.maxHP, ail = !!b.me.status || b.me.confused > 0;
+      const html = [
+        ...Object.keys(PKM_HEAL_ITEMS).filter((i) => owned(i) > 0).map((i) => btn(i, !(hurt || (PKM_HEAL_ITEMS[i][2] && ail)))),
+        ...(owned("full-heal") > 0 ? [btn("full-heal", !ail)] : []),
+        ...Object.keys(PKM_X_ITEMS).filter((i) => owned(i) > 0).map((i) => btn(i, (b.me.stages[PKM_X_ITEMS[i][0]] || 0) >= 6)),
+      ].join("");
+      if (html && cancel) cancel.insertAdjacentHTML("beforebegin", html);
+    }
+    function pkmBattleExtra(img) {
+      const key = `pkm_item_${img}`;
+      return pkmTurn({ type: "item", run: async (bb) => {
+        if (getInt(key) <= 0) return;
+        setInt(key, getInt(key) - 1);
+        const name = pkmItemName(img), me = bb.me;
+        const cure = () => { me.status = null; me.confused = 0; };
+        if (PKM_HEAL_ITEMS[img]) {
+          const h = PKM_HEAL_ITEMS[img];
+          const heal = Math.min(me.maxHP - me.hp, Math.max(h[1], Math.round(me.maxHP * h[0])));
+          me.hp += heal;
+          if (h[2]) cure();
+          pkmSaveMonHP(me);
+          pkmSyncGlobals(bb);
+          pkmReact("heart");
+          playSound("heal");
+          await pkmSay(bb, `You used a ${name}. ${me.display} recovered ${heal} HP${h[2] ? " and is back to normal" : ""}!`, 900, heal ? { side: "me", text: `+${heal}` } : null);
+        } else if (img === "full-heal") {
+          cure();
+          playSound("heal");
+          await pkmSay(bb, `You used a Full Heal. ${me.display} is back to normal!`, 900);
+        } else if (PKM_X_ITEMS[img]) {
+          const [k, label] = PKM_X_ITEMS[img];
+          me.stages[k] = Math.min(6, (me.stages[k] || 0) + 1);
+          await pkmSay(bb, `You used an ${name}. ${me.display}'s ${label} rose!`, 900);
+        }
+      } });
+    }
+    const pba = pkmBattleAct;
+    pkmBattleAct = function (a) {
+      if (typeof a === "string" && a.startsWith("xi:")) return pkmBattleExtra(a.slice(3));
+      const out = pba.apply(this, arguments);
+      if (a === "items") pkmBattleItemsMore();
+      return out;
+    };
+  }
   // ---------- Register the new panels (one at a time + Esc) ----------
   PKM_PANELS.push(
     ["daily", () => pkmDailyPanel, () => pkmCloseDaily()],
