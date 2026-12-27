@@ -1,0 +1,31 @@
+# Node.js backend (step 2)
+
+Same API as the PHP server (`POST ?a=<action>`, JSON in, `{ok:true,...}` out). Same MySQL database.
+PHP stays as the backup. Two safety nets:
+1. Actions Node has not learned yet are forwarded to the PHP server (`PHP_FALLBACK_URL`).
+2. If the Node server is down, the game retries on the PHP server by itself.
+
+## Learned by Node
+hello, register, rename, me, chat_post, chat_list, trade_list, trade_create, trade_cancel, trade_accept, trade_mine, trade_claim, trade_match, trade_history,
+home_list, home_deposit, home_withdraw, wonder_send, wonder_mine, wonder_claim, wonder_cancel, score_submit, score_top, season_claim, profile_like, profile_likes, report.
+Still on PHP (forwarded): friends, gifts, guilds, raids, events, replays, contests, ratings, live PvP (`live_*`), profile, dex sync.
+
+## PvP over WebSockets
+`wss://YOUR-ADDRESS/ws`. The battle still lives in the database (PHP or Node). Node only pushes "something changed" to the two players,
+so the game stops polling every second. If the socket drops, the game goes back to polling. The PHP server has no socket, so PvP polls there as before.
+
+## Admin page
+Set `ADMIN_PASSWORD` (long!). Open `https://YOUR-ADDRESS/admin`. Dashboard, Reports (ban or dismiss), Players (search, ban, unban), GTS, Wonder.
+Without `ADMIN_PASSWORD` the page does not exist. The session lasts 8 hours.
+
+## Deploy on GoDaddy ("Deploy your Node.js app")
+1. Use `pokemon-battle-node.zip` (server.js, ws.js, admin.js, package.json, .env.sample, this file). Pick **Upload a zip**.
+2. Set `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASS` (same as `config.php`), `PHP_FALLBACK_URL`, `ADMIN_PASSWORD`. Start command: `npm start`. Node 18+.
+3. Open `https://YOUR-ADDRESS/?a=hello`. It must answer `"node":true`.
+4. In the game: Settings > "Server address (PHP or Node)..." and paste `https://YOUR-ADDRESS/`. Empty = back to PHP.
+
+## Check it without a database
+`npm install` then `npm test`.
+
+## Move one more action
+Add a function to `actions` in `server.js` with the same name as the PHP `case`. It takes over at once.
