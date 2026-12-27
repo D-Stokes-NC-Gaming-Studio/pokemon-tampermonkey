@@ -1,4 +1,4 @@
-# Node.js backend (step 2)
+# Node.js backend (step 3)
 
 Same API as the PHP server (`POST ?a=<action>`, JSON in, `{ok:true,...}` out). Same MySQL database.
 PHP stays as the backup. Two safety nets:
@@ -8,18 +8,22 @@ PHP stays as the backup. Two safety nets:
 ## Learned by Node
 hello, register, rename, me, chat_post, chat_list, trade_list, trade_create, trade_cancel, trade_accept, trade_mine, trade_claim, trade_match, trade_history,
 home_list, home_deposit, home_withdraw, wonder_send, wonder_mine, wonder_claim, wonder_cancel, score_submit, score_top, season_claim, profile_like, profile_likes, report.
-Still on PHP (forwarded): friends, gifts, guilds, raids, events, replays, contests, ratings, live PvP (`live_*`), profile, dex sync.
+Also in Node now: friend_me, friend_add, friend_remove, friend_list, fgift_send, fgift_inbox, fgift_claim (friends and gifts), rating_me, rating_top, and all of live PvP: live_create, live_join, live_get, live_move, live_state, live_leave, live_watch (best-of-3 and Elo ratings included).
+Still on PHP (forwarded): guilds, raids, events, replays, contests, profile, dex sync, quick match queue.
+
+## PHP backup
+Three layers: unknown actions go to PHP; if a Node action crashes, the same call is tried on PHP; if Node is down, the game itself switches to PHP. Settings in the game has a status light (green, orange = on PHP backup, red).
 
 ## PvP over WebSockets
 `wss://YOUR-ADDRESS/ws`. The battle still lives in the database (PHP or Node). Node only pushes "something changed" to the two players,
 so the game stops polling every second. If the socket drops, the game goes back to polling. The PHP server has no socket, so PvP polls there as before.
 
 ## Admin page
-Set `ADMIN_PASSWORD` (long!). Open `https://YOUR-ADDRESS/admin`. Dashboard, Reports (ban or dismiss), Players (search, ban, unban), GTS, Wonder.
+Set `ADMIN_PASSWORD` (long!). Open `https://YOUR-ADDRESS/admin`. Dashboard, Reports (ban or dismiss), Report log (all reports, most reported), Chat (remove or ban), Players (search, ban, unban), GTS, Wonder.
 Without `ADMIN_PASSWORD` the page does not exist. The session lasts 8 hours.
 
 ## Deploy on GoDaddy ("Deploy your Node.js app")
-1. Use `pokemon-battle-node.zip` (server.js, ws.js, admin.js, package.json, .env.sample, this file). Pick **Upload a zip**.
+1. Use `pokemon-battle-node.zip` (server.js, social.js, ws.js, admin.js, package.json, .env.sample, this file). Pick **Upload a zip**.
 2. Set `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASS` (same as `config.php`), `PHP_FALLBACK_URL`, `ADMIN_PASSWORD`. Start command: `npm start`. Node 18+.
 3. Open `https://YOUR-ADDRESS/?a=hello`. It must answer `"node":true`.
 4. In the game: Settings > "Server address (PHP or Node)..." and paste `https://YOUR-ADDRESS/`. Empty = back to PHP.

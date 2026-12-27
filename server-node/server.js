@@ -306,7 +306,8 @@ const actions = {
       await c.query('DELETE FROM pkm_wonder WHERE id = ?', [r.id]); return { mon: monOut(r.mon) };
     });
   },
-};// Actions that need a signed-in player. 'hello' does not.
+};Object.assign(actions, require('./social')({ q, one, count, tx, row1, ApiError, slug, cleanMon, badgesOut, text, now, friendCode, push }).actions);
+// Actions that need a signed-in player. 'hello' does not.
 const open = new Set(['hello', 'register']);
 
 // ---------- forward anything else to the PHP server ----------
@@ -335,6 +336,8 @@ async function handle(req, res) {
   } catch (e) {
     if (e instanceof ApiError) return res.status(e.http).json({ ok: false, error: e.message });
     console.error('pkm api:', e.message);
+    // PHP is the backup: if a Node action broke (not a normal 'no' answer), let the PHP server try the same call.
+    try { const a2 = String(req.query.a || '').replace(/[^a-z_]/g, ''); if (actions[a2] && req.method === 'POST' && !req.phpTried) { req.phpTried = true; const f = await forward(a2, req.body || {}); return res.status(f.http).json(f.out); } } catch (e2) { console.error('php backup failed:', e2.message); }
     return res.status(500).json({ ok: false, error: 'Server error. Try again later.' });
   }
 }

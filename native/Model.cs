@@ -236,6 +236,19 @@ public static class Api
             return baseCache = ServerBase;
         }
     }
+    /// <summary>Asks a server if it is alive. Returns (ok, milliseconds, "Node" or "PHP").</summary>
+    public static async Task<(bool ok, int ms, string who)> Ping(string baseUrl)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            using var cts = new CancellationTokenSource(6000);
+            using var r = await Http.GetAsync(baseUrl + "?a=hello", cts.Token);
+            var j = JsonNode.Parse(await r.Content.ReadAsStringAsync(cts.Token));
+            return (j?["ok"]?.GetValue<bool>() == true, (int)sw.ElapsedMilliseconds, j?["node"]?.GetValue<bool>() == true ? "Node" : "PHP");
+        }
+        catch { return (false, (int)sw.ElapsedMilliseconds, "?"); }
+    }
     public static void SetServer(string url)
     {
         url = (url ?? "").Trim();
@@ -243,7 +256,7 @@ public static class Api
         if (!url.StartsWith("https://")) throw new Exception("The address must start with https://");
         Directory.CreateDirectory(DataDir); File.WriteAllText(ServerFile, url); baseCache = null;
     }
-    public const string Version = "2.14.0";
+    public const string Version = "2.15.0";
 
     // ---------- PokeAPI ----------
     public static async Task<JsonNode> Get(string url)

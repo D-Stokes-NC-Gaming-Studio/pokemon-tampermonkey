@@ -387,15 +387,19 @@ public class ShopPage : Page
 
 public class SettingsPage : Page
 {
+    public override void OnShow() { _ = status.Check(); }
+    readonly StatusLight status = new() { Left = 660, Top = 56 };
     public SettingsPage()
     {
         var h = UI.H("Settings"); h.Left = 0; h.Top = 0;
         int y = 56, col = 0;
         Btn Row(string t, Action a, bool acc = false) { if (y > 500) { y = 56; col = 330; } var b = UI.B(t, a, acc, 310); b.Left = col; b.Top = y; y += 46; Controls.Add(b); return b; }
         Controls.Add(h);
+        Controls.Add(status); var chk = UI.B("Check the server now", async () => await status.Check(), false, 300); chk.Left = 660; chk.Top = 160; Controls.Add(chk);
         Row("Switch light / dark theme (restarts)", () => { App.Save(); T.SavePrefs(!T.Light); if (Dlg.Yes(App, "Theme", "Restart now to use the " + (T.Light ? "dark" : "light") + " theme?")) { Process.Start("explorer.exe", "\"" + Application.ExecutablePath + "\""); Application.Exit(); } }, false);
         Row("Animated sprites on / off", () => { T.SavePrefs(null, !T.Anim); App.Toast("Animated sprites " + (T.Anim ? "on" : "off") + ". Takes effect in the next battle."); });
         Row("Server address (PHP or Node)...", () => { var u = Dlg.Input(App, "Server address", "https://... (empty = the default PHP server). Now: " + Api.BaseUrl, ""); if (u == null) return; try { Api.SetServer(u); App.Toast("Server: " + Api.BaseUrl); } catch (Exception ex) { App.Toast(ex.Message, true); } });
+        Row("Battle speed: " + T.SpeedName + " (click to change)", () => { T.NextSpeed(); App.Toast("Battle speed " + T.SpeedName + ". Takes effect in the next battle."); });
         Row("Gym puzzles on / off", () => { App.GS.NoPuzzles = !App.GS.NoPuzzles; App.Save(); App.Toast("Gym puzzles " + (App.GS.NoPuzzles ? "off" : "on")); });
         Row("Sound on / off", () => { Sound.On = !Sound.On; App.GS.SoundOn = Sound.On; App.Toast("Sound " + (Sound.On ? "on" : "off")); Sound.Play("start"); });
         Row("Rename trainer", () => { var n = Dlg.Input(App, "Trainer name", "Your name:", App.GS.Trainer); if (!string.IsNullOrWhiteSpace(n)) { App.GS.Trainer = n; App.Save(); App.UpdateHeader(); } });

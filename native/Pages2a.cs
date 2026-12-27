@@ -17,15 +17,15 @@ public class Arena : Control
         tm.Tick += (_, _) =>
         {
             if (!Visible) return;
-            t += .06f;
-            foeShake = Math.Max(0, foeShake - .06f); meShake = Math.Max(0, meShake - .06f); foeLunge = Math.Max(0, foeLunge - .05f); meLunge = Math.Max(0, meLunge - .05f);
-            foeFlash = Math.Max(0, foeFlash - .08f); meFlash = Math.Max(0, meFlash - .08f);
-            foreach (var f in floats) { f.Y -= 1.4f; f.Life -= .02f; }
+            float k = T.Speed; t += .06f;
+            foeShake = Math.Max(0, foeShake - .06f * k); meShake = Math.Max(0, meShake - .06f * k); foeLunge = Math.Max(0, foeLunge - .05f * k); meLunge = Math.Max(0, meLunge - .05f * k);
+            foeFlash = Math.Max(0, foeFlash - .08f * k); meFlash = Math.Max(0, meFlash - .08f * k);
+            foreach (var f in floats) { f.Y -= 1.4f * k; f.Life -= .02f * k; }
             floats.RemoveAll(f => f.Life <= 0);
-            for (int i = 0; i < sparks.Count; i++) { var s = sparks[i]; sparks[i] = (s.x + s.vx, s.y + s.vy, s.vx * .96f, s.vy * .96f + .15f, s.life - .03f, s.c); }
+            for (int i = 0; i < sparks.Count; i++) { var s = sparks[i]; sparks[i] = (s.x + s.vx, s.y + s.vy, s.vx * .96f, s.vy * .96f + .15f, s.life - .03f * k, s.c); }
             sparks.RemoveAll(s => s.life <= 0);
-            if (Foe != null) { if (lastFoe != Foe || foeShown < 0) { lastFoe = Foe; foeShown = Foe.CurHp; } else foeShown += (Foe.CurHp - foeShown) * .14f; }
-            if (Me != null) { if (lastMe != Me || meShown < 0) { lastMe = Me; meShown = Me.CurHp; } else meShown += (Me.CurHp - meShown) * .14f; }
+            if (Foe != null) { if (lastFoe != Foe || foeShown < 0) { lastFoe = Foe; foeShown = Foe.CurHp; } else foeShown += (Foe.CurHp - foeShown) * Math.Min(1f, .14f * k); }
+            if (Me != null) { if (lastMe != Me || meShown < 0) { lastMe = Me; meShown = Me.CurHp; } else meShown += (Me.CurHp - meShown) * Math.Min(1f, .14f * k); }
             Invalidate();
         };
         tm.Start();

@@ -26,10 +26,14 @@ public static class T
     static string PrefsFile => Path.Combine(Api.DataDir, "prefs.json");
     public static void LoadPrefs()
     {
-        try { if (File.Exists(PrefsFile)) { var root = System.Text.Json.JsonDocument.Parse(File.ReadAllText(PrefsFile)).RootElement; Apply(root.TryGetProperty("light", out var l) && l.GetBoolean()); if (root.TryGetProperty("anim", out var a)) Anim = a.GetBoolean(); } } catch { }
+        try { if (File.Exists(PrefsFile)) { var root = System.Text.Json.JsonDocument.Parse(File.ReadAllText(PrefsFile)).RootElement; Apply(root.TryGetProperty("light", out var l) && l.GetBoolean()); if (root.TryGetProperty("anim", out var a)) Anim = a.GetBoolean(); if (root.TryGetProperty("speed", out var sp)) Speed = Math.Clamp((float)sp.GetDouble(), 1f, 8f); } } catch { }
     }
     public static bool Anim = true;
-    public static void SavePrefs(bool? light = null, bool? anim = null) { Directory.CreateDirectory(Api.DataDir); File.WriteAllText(PrefsFile, "{\"light\":" + ((light ?? Light) ? "true" : "false") + ",\"anim\":" + ((anim ?? Anim) ? "true" : "false") + "}"); if (anim != null) Anim = anim.Value; }
+    /// <summary>Battle animation speed: 1 = normal, 2 = fast, 4 = very fast, 8 = almost instant.</summary>
+    public static float Speed = 1f;
+    public static string SpeedName => Speed >= 8 ? "8x" : Speed >= 4 ? "4x" : Speed >= 2 ? "2x" : "1x";
+    public static void NextSpeed() { Speed = Speed >= 8 ? 1f : Speed * 2f; SavePrefs(); }
+    public static void SavePrefs(bool? light = null, bool? anim = null) { Directory.CreateDirectory(Api.DataDir); File.WriteAllText(PrefsFile, "{\"light\":" + ((light ?? Light) ? "true" : "false") + ",\"anim\":" + ((anim ?? Anim) ? "true" : "false") + ",\"speed\":" + Speed.ToString(System.Globalization.CultureInfo.InvariantCulture) + "}"); if (anim != null) Anim = anim.Value; }
     public static void Apply(bool light)
     {
         Light = light;

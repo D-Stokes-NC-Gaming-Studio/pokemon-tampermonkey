@@ -9,7 +9,7 @@ assert.strictEqual(slug('Pikachu'), 'pikachu'); assert.strictEqual(slug('bad nam
 assert.deepStrictEqual(badgesOut('["champ","evil","shiny"]'), ['champ', 'shiny']); assert.deepStrictEqual(badgesOut('nope'), []);
 assert.ok(/^\d{4}-\d{2}$/.test(ym()));
 const names = ['hello', 'me', 'register', 'rename', 'chat_post', 'chat_list', 'trade_list', 'trade_match', 'trade_history', 'trade_create', 'trade_cancel', 'trade_accept', 'trade_mine', 'trade_claim',
-  'home_list', 'home_deposit', 'home_withdraw', 'wonder_send', 'wonder_mine', 'wonder_claim', 'wonder_cancel', 'score_submit', 'score_top', 'season_claim', 'profile_like', 'profile_likes', 'report'];
+  'home_list', 'home_deposit', 'home_withdraw', 'wonder_send', 'wonder_mine', 'wonder_claim', 'wonder_cancel', 'score_submit', 'score_top', 'season_claim', 'profile_like', 'profile_likes', 'report', 'friend_me', 'friend_add', 'friend_remove', 'friend_list', 'fgift_send', 'fgift_inbox', 'fgift_claim', 'rating_me', 'rating_top', 'live_create', 'live_join', 'live_get', 'live_move', 'live_state', 'live_leave', 'live_watch'];
 for (const n of names) assert.strictEqual(typeof actions[n], 'function', n);
 
 // WebSocket: a bad sign-in must be refused with a clean message.
