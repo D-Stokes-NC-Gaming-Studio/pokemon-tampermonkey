@@ -80,10 +80,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "${{ github.ref_name }}"
-          gh release create $tag dist\Pokemon.Battle.Setup.exe --title "Pokemon Battle Native ${{ steps.ver.outputs.version }}" --notes "Native Windows app. Run the Setup. The app updates itself from now on." 2>&1
-          if ($LASTEXITCODE -ne 0) { gh release upload $tag dist\Pokemon.Battle.Setup.exe --clobber }
-
+          $tag = "${{ github.ref_name }}"; $v = "${{ steps.ver.outputs.version }}"
+          # release notes = the "## <version>" section of native/CHANGELOG.md
+          $lines = Get-Content native/CHANGELOG.md; $out = @(); $on = $false
+          foreach ($l in $lines) { if ($l -match '^## ') { $on = ($l.Trim() -eq "## $v"); continue }; if ($on) { $out += $l } }
+          if ($out.Count -eq 0) { $out = @("Native Windows app $v. Run the Setup. The app updates itself from now on.") }
+          $out | Set-Content $env:RUNNER_TEMP\notes.md -Encoding utf8
+          gh release create $tag dist\Pokemon.Battle.Setup.exe --title "Pokemon Battle Native $v" --notes-file $env:RUNNER_TEMP\notes.md 2>&1
+          if ($LASTEXITCODE -ne 0) { gh release upload $tag dist\Pokemon.Battle.Setup.exe --clobber; gh release edit $tag --notes-file $env:RUNNER_TEMP\notes.md }
       - name: Update native/latest.json on main
         if: startsWith(github.ref, 'refs/tags/native-v')
         shell: pwsh

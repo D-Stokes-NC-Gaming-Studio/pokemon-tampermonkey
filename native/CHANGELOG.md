@@ -1,0 +1,49 @@
+# Pokemon Battle Native: release notes
+
+Windows app (no browser). Download `Pokemon.Battle.Setup.exe` from the release and run it. The app updates itself.
+Each section below is the text of that GitHub release.
+
+## 2.17.0
+**Battle room.** A new "Room" page where trainers walk around as 32x32 sprites (walk, Shift to run, male or female look).
+- Chat with Enter (80 letters, blocked words are refused). Chat bubbles show over heads.
+- Click a trainer: challenge to a friendly battle, or offer a trade. Trades use the safe two-step server trade.
+- Needs the Node server (Settings > Server address).
+
+**Quick match.** PvP tab has a Quick match (ranked) button and shows how many players are waiting.
+**Node server:** Battle Tower, community goal, replays and contests now run in Node. New admin pages: Server log and Battle room.
+
+## 2.16.0
+- The title bar shows which server answers: Node, PHP, or "PHP backup (Node is down)".
+- Node server now runs guilds, the shared raid, weekly events and gifts, and the quick match queue.
+- Admin: Live battles page (close a battle, clear the queue).
+
+## 2.15.0
+- Node server now runs PvP (best-of-3, ranked Elo, spectate), friends and friend gifts.
+- Admin: Chat page and Report log page.
+- Battle speed option in Settings (1x, 2x, 4x, 8x).
+- Server status light in Settings (green, orange when on the PHP backup, red).
+- A GitHub Action builds the Setup.exe when a tag like `native-v2.15.0` is pushed.
+- PHP is the backup: if Node is down, the game switches to PHP by itself.
+
+## 2.14.0
+- Node server: register, rename, chat, GTS trades, Wonder Trade and Home box. WebSocket push for PvP. Admin page at `/admin`.
+
+## 2.13.0
+- Spikes, Toxic Spikes, Sunny Day, Rain Dance (and Sandstorm, Hail) as moves. Foes use Tailwind, Reflect and other field moves when they help.
+- Weather events marked with `*` on the Explore tabs.
+- First Node.js server (hello, trades list, scores, season prize, profile likes, reports).
+
+## 2.12.0
+- Battle screen shows Trick Room, Tailwind, Reflect, Light Screen and Stealth Rock with turns left.
+- Reflect, Light Screen and Stealth Rock moves. Click a map region to see its gyms and rival.
+- Habitat hunt streak raises shiny odds.
+
+## 2.11.0
+- Trick Room and Tailwind. World map and Habitat map. List of who liked your profile. Tower and Camp season missions.
+
+## 2.10.0
+- Season pass (weekly missions, 20 tiers, bonus track, ranking, villain outfits).
+- Profile backgrounds and likes, GTS wish-list matches, map weather events, Pokedex entry text, reports, rival dialogue.
+
+## 2.9.0
+- Rotation battles, gym puzzles, rival quests, Alola and Galar trials, GTS trade chat.
