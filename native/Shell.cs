@@ -315,7 +315,7 @@ public partial class MainForm : Form
 
     public MainForm()
     {
-        Text = "Pokemon Battle";
+        Text = "Pokemon Battle"; Shown += (_, _) => { srvTimer.Tick += (_, _) => ServerPing(); srvTimer.Start(); ServerPing(); };
         ClientSize = new Size(1180, 760); MinimumSize = new Size(1000, 680);
         StartPosition = FormStartPosition.CenterScreen; BackColor = T.Bg; Font = T.Body; DoubleBuffered = true;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
@@ -427,6 +427,21 @@ public partial class MainForm : Form
     }
 
     // ---------- navigation ----------
+    readonly System.Windows.Forms.Timer srvTimer = new() { Interval = 60000 };
+    /// <summary>Shows which server answers (Node or PHP, or the PHP backup) in the title bar.</summary>
+    public async void ServerPing()
+    {
+        try
+        {
+            if (Environment.GetEnvironmentVariable("PKM_SIM") != null || Environment.GetEnvironmentVariable("PKM_PAGE") != null) return;
+            var m = await Api.Ping(Api.BaseUrl); string t;
+            if (m.ok) t = $"{m.who} server, {m.ms} ms";
+            else if (Api.BaseUrl != Api.ServerBase && (await Api.Ping(Api.ServerBase)).ok) t = "PHP backup (Node is down)";
+            else t = "offline";
+            Text = "Pokemon Battle   -   " + t;
+        }
+        catch { }
+    }
     public void StartGame(GameState gs)
     {
         GS = gs; Sound.On = gs.SoundOn; soundItem.Checked = gs.SoundOn;

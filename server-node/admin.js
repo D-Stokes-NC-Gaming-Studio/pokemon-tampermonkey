@@ -20,7 +20,7 @@ function router({ q, one, count }) {
 <style>body{font:14px system-ui;background:#0e1424;color:#e6ebf7;margin:0}header{background:#1b2a4a;padding:10px 18px;display:flex;gap:14px;align-items:center}header a{color:#ff9900;text-decoration:none;font-weight:600}
 main{padding:18px;max-width:1100px;margin:auto}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #2e3e66;padding:6px 8px;text-align:left}.card{display:inline-block;background:#162038;border:1px solid #2e3e66;border-radius:8px;padding:12px 18px;margin:0 10px 10px 0;min-width:130px}
 .card b{display:block;font-size:22px;color:#ff9900}button{background:#2e3e66;color:#fff;border:0;border-radius:6px;padding:5px 10px;cursor:pointer}button.d{background:#a33}input{background:#162038;color:#fff;border:1px solid #2e3e66;border-radius:6px;padding:6px}form.i{display:inline}.ok{color:#3ddc84}.dim{color:#8fa0c8}</style>
-<header><b>Pokemon Battle admin (Node)</b>${nav ? '<a href="/admin">Dashboard</a><a href="/admin/reports">Reports</a><a href="/admin/players">Players</a><a href="/admin/trades">GTS</a><a href="/admin/wonder">Wonder</a><a href="/admin/chat">Chat</a><a href="/admin/reportlog">Report log</a><form class="i" method="post" action="/admin/logout"><button>Log out</button></form>' : ''}</header><main>${body}</main>`;
+<header><b>Pokemon Battle admin (Node)</b>${nav ? '<a href="/admin">Dashboard</a><a href="/admin/reports">Reports</a><a href="/admin/players">Players</a><a href="/admin/trades">GTS</a><a href="/admin/wonder">Wonder</a><a href="/admin/live">Live battles</a><a href="/admin/chat">Chat</a><a href="/admin/reportlog">Report log</a><form class="i" method="post" action="/admin/logout"><button>Log out</button></form>' : ''}</header><main>${body}</main>`;
   const form = (action, fields, label, cls = '') => `<form class="i" method="post" action="/admin/do"><input type="hidden" name="do" value="${esc(action)}">${Object.entries(fields).map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join('')}<button class="${cls}">${esc(label)}</button></form>`;
 
   r.use(express.urlencoded({ extended: false, limit: '8kb' }));
@@ -45,6 +45,8 @@ main{padding:18px;max-width:1100px;margin:auto}table{border-collapse:collapse;wi
         case 'unban': await q('UPDATE pkm_players SET banned = 0 WHERE id = ?', [id]); m = `Player #${id} unbanned.`; break;
         case 'trade_remove': await q("UPDATE pkm_trades SET status = 'removed' WHERE id = ? AND status = 'open'", [id]); m = `Trade #${id} removed.`; break;
         case 'wonder_remove': await q('DELETE FROM pkm_wonder WHERE id = ? AND matched = 0', [id]); m = `Wonder Trade #${id} removed.`; break;
+        case 'live_close': await q("UPDATE pkm_live SET status = 'over', updated = ? WHERE id = ?", [Math.floor(Date.now() / 1000), id]); m = `Battle #${id} closed.`; break;
+        case 'queue_clear': await q('DELETE FROM pkm_queue WHERE live IS NULL'); m = 'Quick match queue cleared.'; break;
         case 'chat_remove': await q('DELETE FROM pkm_chat WHERE id = ?', [id]); m = `Chat message #${id} removed.`; break;
         case 'report_close': await q("UPDATE pkm_reports SET status = 'closed' WHERE id = ?", [id]); m = `Report #${id} closed.`; break;
         case 'report_ban': {
@@ -80,6 +82,14 @@ main{padding:18px;max-width:1100px;margin:auto}table{border-collapse:collapse;wi
   r.get('/wonder', async (req, res) => {
     const rows = await q('SELECT w.id, w.mon, w.created, p.name FROM pkm_wonder w JOIN pkm_players p ON p.id = w.owner WHERE w.matched = 0 ORDER BY w.id DESC LIMIT 100');
     res.send(page('Wonder', flash(req) + '<h2>Wonder Trade waiting</h2><table><tr><th>#</th><th>Owner</th><th>Pokemon</th><th>When</th><th></th></tr>' + rows.map((x) => `<tr><td>${x.id}</td><td>${esc(x.name)}</td><td>${monTxt(x.mon)}</td><td>${when(x.created)}</td><td>${form('wonder_remove', { id: x.id }, 'Remove', 'd')}</td></tr>`).join('') + '</table>'));
+  });
+  r.get('/live', async (req, res) => {
+    const t = Math.floor(Date.now() / 1000);
+    const rows = await q("SELECT id, code, host_name, guest_name, status, ranked, bo, game, wins_host, wins_guest, turn, created, updated FROM pkm_live WHERE status IN ('wait', 'live') OR updated > ? ORDER BY (status = 'live') DESC, (status = 'wait') DESC, id DESC LIMIT 100", [t - 3600]);
+    const queued = await count('SELECT COUNT(*) FROM pkm_queue WHERE live IS NULL AND created > ?', [t - 120]);
+    const live = rows.filter((x) => x.status === 'live').length, wait = rows.filter((x) => x.status === 'wait').length;
+    const ago = (u) => { const s = t - Number(u); return s < 60 ? s + 's ago' : s < 3600 ? Math.floor(s / 60) + 'm ago' : Math.floor(s / 3600) + 'h ago'; };
+    res.send(page('Live battles', flash(req) + `<h2>Live battles</h2><div class="card"><b>${live}</b>fighting now</div><div class="card"><b>${wait}</b>waiting for a guest</div><div class="card"><b>${queued}</b>in quick match queue</div> ${queued ? form('queue_clear', {}, 'Clear queue') : ''}<table><tr><th>#</th><th>Code</th><th>Host</th><th>Guest</th><th>Status</th><th>Mode</th><th>Turn</th><th>Last move</th><th></th></tr>` + rows.map((x) => `<tr><td>${x.id}</td><td>${esc(x.code)}</td><td>${esc(x.host_name)}</td><td>${esc(x.guest_name || '-')}</td><td>${esc(x.status)}</td><td>${Number(x.ranked) ? 'ranked' : 'friendly'}${Number(x.bo) === 3 ? ` bo3 (${x.wins_host}-${x.wins_guest}, game ${x.game})` : ''}</td><td>${x.turn}</td><td>${ago(x.updated)}</td><td>${x.status === 'over' ? '' : form('live_close', { id: x.id }, 'Close', 'd')}</td></tr>`).join('') + '</table>'));
   });
   const PHRASES = ['Hello everyone!', 'Looking for {x}!', 'Offering {x} on the GTS.', 'Anyone up for a live battle?', 'Join my guild! Tag: {x}', 'Thanks for the trade!', 'GG!', 'Who wants to Wonder Trade?', 'The shared raid boss is almost down!', 'Just caught a shiny {x}!', 'Need help with our guild raid!', 'Good luck, trainers!'];
   r.get('/chat', async (req, res) => {

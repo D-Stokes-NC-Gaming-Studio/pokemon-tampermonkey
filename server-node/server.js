@@ -306,7 +306,10 @@ const actions = {
       await c.query('DELETE FROM pkm_wonder WHERE id = ?', [r.id]); return { mon: monOut(r.mon) };
     });
   },
-};Object.assign(actions, require('./social')({ q, one, count, tx, row1, ApiError, slug, cleanMon, badgesOut, text, now, friendCode, push }).actions);
+};const socialMod = require('./social')({ q, one, count, tx, row1, ApiError, slug, cleanMon, badgesOut, text, now, friendCode, push });
+Object.assign(actions, socialMod.actions);
+const guildMod = require('./guilds')({ q, one, count, tx, row1, ApiError, slug, cleanMon, badgesOut, text, now, push, rating: socialMod.rating, randCode: socialMod.randCode, checkName, cleanName });
+Object.assign(actions, guildMod.actions);
 // Actions that need a signed-in player. 'hello' does not.
 const open = new Set(['hello', 'register']);
 
@@ -349,4 +352,4 @@ if (require.main === module) {
   const server = http.createServer(app); push.attach(server, { auth, one });
   server.listen(cfg.port, () => console.log('Pokemon Battle server on port ' + cfg.port));
 }
-module.exports = { app, actions, slug, badgesOut, ym };
+module.exports = { app, actions, slug, badgesOut, ym, guildMod };

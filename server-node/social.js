@@ -153,5 +153,5 @@ module.exports = function social(d) {
       return { id: Number(r.id), status: r.status, host: r.host_name, guest: r.guest_name, state: jsonOrNull(r.state), ranked: Number(r.ranked) === 1, updated: Number(r.updated), role: 'watch' };
     },
   };
-  return { actions: A, liveRate, liveSeries, rating };
+  return { actions: A, liveRate, liveSeries, rating, randCode };
 };

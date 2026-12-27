@@ -6,7 +6,7 @@
     <Nullable>disable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>PokemonBattleNative</AssemblyName>
-    <Version>2.15.0</Version>
+    <Version>2.16.0</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <NoWarn>WFO1000;MSB3277</NoWarn>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
