@@ -213,7 +213,7 @@ public class OnlinePage : Page
                     await LoadContests(gs);
                     break;
                 case "PvP":
-                    LoadPvp(gs);
+                    await LoadPvp(gs);
                     break;
                 case "More":
                     await LoadMore(gs);
@@ -520,7 +520,7 @@ public class OnlinePage : Page
     }
 
     // ---------- PvP ----------
-    void LoadPvp(GameState gs)
+    async Task LoadPvp(GameState gs)
     {
         list.Items.Add("Battle another player with this app. You use your party.");
         list.Items.Add("Host: you get a code and send it to your friend.");
@@ -531,8 +531,57 @@ public class OnlinePage : Page
         Act("Host a friendly battle", () => HostPvp(false), true);
         Act("Host a ranked battle", () => HostPvp(true));
         Act("Join with a code", JoinPvp);
+        bool node = Api.BaseUrl != Api.ServerBase;
+        if (node)
+        {
+            try { var qs = await Api.Server("queue_size", null, gs); list.Items.Add($"Quick match: {qs["waiting"]} waiting now, {qs["battles"]} battles in progress."); } catch { list.Items.Add("Quick match: the server did not answer."); }
+            Act("Quick match (ranked)", QuickMatch, true);
+            Act("Refresh the queue size", async () => await Load());
+        }
+        else list.Items.Add("Quick match needs the Node server (Settings > Server address).");
     }
-    List<JsonNode> MyTeamJson() => App.GS.Party.Where(p => p.CurHp > 0).Take(6).Select(p => (JsonNode)Api.ToServerMon(p)).ToList();
+    async Task QuickMatch()
+    {
+        var gs = App.GS; await Api.EnsureParty(gs); var team = MyTeamJson();
+        if (team.Count == 0) { App.Toast("Heal your Pokemon first.", true); return; }
+        var r = await Api.Server("queue_join", new { team, app = "native1" }, gs);
+        if (!(r["matched"]?.GetValue<bool>() ?? false))
+        {
+            r = WaitForQuickMatch();
+            if (r == null) { try { await Api.Server("queue_leave", null, gs); } catch { } App.Toast("No opponent found. You left the queue."); return; }
+        }
+        int id = r["id"].GetValue<int>();
+        if (r["role"]?.ToString() == "guest") { App.Pages_Pvp().Begin(id, r["host"]?.ToString() ?? "Host"); App.Go("Pvp"); return; }
+        var g = await Api.Server("live_get", new { id }, gs);
+        await App.Pages_Battle().StartPvpHost(id, true, gs.Online?.Name ?? gs.Trainer, g);
+    }
+
+    JsonNode WaitForQuickMatch()
+    {
+        JsonNode got = null; bool busy2 = false;
+        using var f = new Form { Text = "Quick match", Width = 460, Height = 210, StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false, BackColor = T.Bg, ForeColor = T.Text, Font = T.Body };
+        f.HandleCreated += (_, _) => T.DarkTitleBar(f);
+        var l1 = new Lbl("Looking for an opponent...", T.Big) { Left = 20, Top = 18 };
+        var l2 = new Lbl("Ranked battle with a player of a similar rating.", T.Body, T.Muted) { Left = 20, Top = 60 };
+        var cancel = new Btn { Text = "Cancel", Left = 310, Top = 110, Width = 120 }; cancel.Click += (_, _) => f.DialogResult = DialogResult.Cancel;
+        f.Controls.AddRange(new Control[] { l1, l2, cancel });
+        var tm = new System.Windows.Forms.Timer { Interval = 2000 }; var started = DateTime.Now;
+        tm.Tick += async (_, _) =>
+        {
+            if (busy2) return; busy2 = true;
+            try
+            {
+                var s = await Api.Server("queue_status", null, App.GS);
+                if (s["matched"]?.GetValue<bool>() == true) { got = s; f.DialogResult = DialogResult.OK; }
+                else { l2.Text = $"{s["waiting"]} waiting. Time: {(int)(DateTime.Now - started).TotalSeconds} s"; if ((DateTime.Now - started).TotalSeconds > 110) f.DialogResult = DialogResult.Cancel; }
+            }
+            catch { }
+            busy2 = false;
+        };
+        tm.Start(); f.ShowDialog(App); tm.Stop();
+        return got;
+    }
+    internal List<JsonNode> MyTeamJson() => App.GS.Party.Where(p => p.CurHp > 0).Take(6).Select(p => (JsonNode)Api.ToServerMon(p)).ToList();
 
     async Task HostPvp(bool ranked)
     {
@@ -545,7 +594,7 @@ public class OnlinePage : Page
         await App.Pages_Battle().StartPvpHost(id, ranked, gs.Online?.Name ?? gs.Trainer, joined);
     }
 
-    JsonNode WaitForGuest(int id, string code)
+    internal JsonNode WaitForGuest(int id, string code)
     {
         JsonNode got = null; bool busy2 = false;
         using var f = new Form { Text = "Waiting for your opponent", Width = 460, Height = 230, StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false, BackColor = T.Bg, ForeColor = T.Text, Font = T.Body };
@@ -621,7 +670,7 @@ public class OnlinePage : Page
 
     int Idx() => list.SelectedIndex >= 0 && list.SelectedIndex < rows.Count ? list.SelectedIndex : -1;
 
-    async Task Receive(JsonNode monJson, string from)
+    internal async Task Receive(JsonNode monJson, string from)
     {
         var m = await Api.FromServerMon(monJson); var gs = App.GS;
         if (gs.Party.Count < 6) gs.Party.Add(m); else gs.Box.Add(m);
@@ -629,12 +678,12 @@ public class OnlinePage : Page
         Sound.Play("catch"); App.Toast($"You received {m.Display} Lv{m.Level}" + (from != null ? " from " + from : "") + ".");
     }
 
-    Mon PickMine(string title)
+    internal Mon PickMine(string title)
     {
         var gs = App.GS; var all = gs.Party.Concat(gs.Box).ToList();
         return Dlg.Pick(App, title, "Choose one of your Pokemon:", all, p => $"{p.Display} Lv{p.Level}   ({p.Name})");
     }
-    void Remove(Mon m) { var gs = App.GS; gs.Party.Remove(m); gs.Box.Remove(m); if (gs.Party.Count == 0 && gs.Box.Count > 0) { gs.Party.Add(gs.Box[0]); gs.Box.RemoveAt(0); } }
+    internal void Remove(Mon m) { var gs = App.GS; gs.Party.Remove(m); gs.Box.Remove(m); if (gs.Party.Count == 0 && gs.Box.Count > 0) { gs.Party.Add(gs.Box[0]); gs.Box.RemoveAt(0); } }
 
     async Task Offer()
     {

@@ -1,0 +1,1 @@
+Trainer overworld sprites: sheet ripped by Barubary (no credit needed, but do not claim it as your own). overworld.png is cut from that sheet: male walk, male run, female walk, female run, each 3 frames x 4 directions (up, down, left, right) of 32x32.

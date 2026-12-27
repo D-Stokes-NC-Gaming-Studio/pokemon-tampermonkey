@@ -22,6 +22,10 @@ const MAX_BODY = 32768;
 const BADGE_IDS = ['champ', 'champ8', 'allbadges', 'dex100', 'dex500', 'shiny', 'tower50', 'villain', 'nuzlocke', 'master'];
 const REPORT_REASONS = ['cheating', 'bad-name', 'spam', 'scam', 'other'];
 
+// ---------- request log (in memory, for the admin page) ----------
+const serverLog = { started: Date.now(), reqs: [], errors: [], total: 0, failed: 0, php: 0 };
+function logReq(e) { serverLog.total++; if (e.status >= 400) serverLog.failed++; if (e.php) serverLog.php++; serverLog.reqs.push(e); if (serverLog.reqs.length > 500) serverLog.reqs.shift(); }
+function logErr(msg) { serverLog.errors.push({ t: Date.now(), msg: String(msg).slice(0, 300) }); if (serverLog.errors.length > 200) serverLog.errors.shift(); }
 class ApiError extends Error { constructor(msg, http = 400) { super(msg); this.http = http; } }
 
 let pool = null;
@@ -71,6 +75,10 @@ async function friendCode(pid) {
 // ---------- helpers for the write actions ----------
 const cleanName = (n) => { n = String(n ?? '').replace(/[^\p{L}\p{N} _.\-]/gu, '').trim(); n = [...n].slice(0, 16).join(''); return n === '' ? 'Trainer' : n; };
 let wordsCache = { t: 0, list: [] };
+async function blockedText(msg) {
+  await checkName('x'); const flat = msg.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return wordsCache.list.some((w) => flat.includes(w));
+}
 async function checkName(name) {
   if (Date.now() - wordsCache.t > 60000) {
     let list = []; try { list = String((await one('SELECT v FROM pkm_meta WHERE k = ?', ['blocked_words']))?.v || '').split(',').map((w) => w.trim().toLowerCase().replace(/[^a-z0-9]/g, '')).filter(Boolean); } catch { /* none */ }
@@ -310,8 +318,9 @@ const actions = {
 Object.assign(actions, socialMod.actions);
 const guildMod = require('./guilds')({ q, one, count, tx, row1, ApiError, slug, cleanMon, badgesOut, text, now, push, rating: socialMod.rating, randCode: socialMod.randCode, checkName, cleanName });
 Object.assign(actions, guildMod.actions);
+Object.assign(actions, require('./extras')({ q, one, count, ApiError, slug, cleanMon, text, now, randCode: socialMod.randCode, guildMod, badgesOut }).actions);
 // Actions that need a signed-in player. 'hello' does not.
-const open = new Set(['hello', 'register']);
+const open = new Set(['hello', 'register', 'replay_get']);
 
 // ---------- forward anything else to the PHP server ----------
 async function forward(a, body) {
@@ -327,29 +336,31 @@ app.use(express.json({ limit: MAX_BODY }));
 app.use((req, res, next) => { res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Methods': 'POST, GET, OPTIONS' }); next(); });
 
 async function handle(req, res) {
+  const t0 = Date.now(); const ev = { t: t0, a: String(req.query.a || 'hello').replace(/[^a-z_]/g, ''), status: 0, ms: 0, php: false, ip: sha256(req.ip || '0').slice(0, 6), err: '' };
+  res.on('finish', () => { ev.status = res.statusCode; ev.ms = Date.now() - t0; logReq(ev); });
   try {
     if (req.method === 'OPTIONS') return res.sendStatus(204);
     const a = String(req.query.a || 'hello').replace(/[^a-z_]/g, '');
     if (req.method !== 'POST' && a !== 'hello') throw new ApiError('Use POST.', 405);
     const inp = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
     rate(req.ip || '0');
-    if (!actions[a]) { const f = await forward(a, inp); if (a.startsWith('live_') && f.out && f.out.ok) push.notify(inp.id || f.out.id); return res.status(f.http).json(f.out); }
+    if (!actions[a]) { ev.php = true; const f = await forward(a, inp); if (a.startsWith('live_') && f.out && f.out.ok) push.notify(inp.id || f.out.id); return res.status(f.http).json(f.out); }
     const me = open.has(a) ? null : await auth(inp);
     return res.json({ ok: true, ...(await actions[a](inp, me, { ip: req.ip || '0' })) });
   } catch (e) {
     if (e instanceof ApiError) return res.status(e.http).json({ ok: false, error: e.message });
-    console.error('pkm api:', e.message);
+    console.error('pkm api:', e.message); logErr(ev.a + ': ' + e.message); ev.err = e.message;
     // PHP is the backup: if a Node action broke (not a normal 'no' answer), let the PHP server try the same call.
-    try { const a2 = String(req.query.a || '').replace(/[^a-z_]/g, ''); if (actions[a2] && req.method === 'POST' && !req.phpTried) { req.phpTried = true; const f = await forward(a2, req.body || {}); return res.status(f.http).json(f.out); } } catch (e2) { console.error('php backup failed:', e2.message); }
+    try { const a2 = String(req.query.a || '').replace(/[^a-z_]/g, ''); if (actions[a2] && req.method === 'POST' && !req.phpTried) { req.phpTried = true; ev.php = true; const f = await forward(a2, req.body || {}); return res.status(f.http).json(f.out); } } catch (e2) { console.error('php backup failed:', e2.message); }
     return res.status(500).json({ ok: false, error: 'Server error. Try again later.' });
   }
 }
-app.use('/admin', admin.router({ q, one, count }));
+app.use('/admin', admin.router({ q, one, count, serverLog, push }));
 app.all(['/', '/index.php', '/poke/api', '/poke/api/', '/poke/api/index.php'], handle);
 app.use((err, req, res, next) => res.status(err.status === 413 ? 413 : 400).json({ ok: false, error: err.status === 413 ? 'Request too large.' : 'Bad JSON.' }));
 
 if (require.main === module) {
-  const server = http.createServer(app); push.attach(server, { auth, one });
+  const server = http.createServer(app); push.attach(server, { auth, one, blocked: blockedText });
   server.listen(cfg.port, () => console.log('Pokemon Battle server on port ' + cfg.port));
 }
-module.exports = { app, actions, slug, badgesOut, ym, guildMod };
+module.exports = { serverLog, app, actions, slug, badgesOut, ym, guildMod };

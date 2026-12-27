@@ -4,13 +4,21 @@
 const { WebSocketServer } = require('ws');
 
 const rooms = new Map(); // live battle id -> Set of sockets
+// Battle room (the walking lobby): room name -> Map(pid -> player)
+const lobbies = new Map();
+const roomLog = []; // last chat lines, for the admin page
+const MAX_ROOM = 40;
+const clean = (s, n) => [...String(s ?? '').replace(/[\x00-\x1F\x7F]/g, '')].slice(0, n).join('').trim();
+const send = (s, o) => { try { if (s.readyState === 1) s.send(JSON.stringify(o)); } catch { /* closed */ } };
+function lobbyAll(room, o, exceptPid) { const L = lobbies.get(room); if (!L) return; for (const p of L.values()) if (p.pid !== exceptPid) send(p.s, o); }
+function leaveLobby(s) { if (!s.lobby) return; const L = lobbies.get(s.lobby.room); if (L) { L.delete(s.lobby.pid); lobbyAll(s.lobby.room, { t: 'bye', pid: s.lobby.pid }); if (!L.size) lobbies.delete(s.lobby.room); } s.lobby = null; }
 
 function notify(id) {
   const set = rooms.get(Number(id)); if (!set) return;
   for (const s of set) if (s.readyState === 1) s.send('{"t":"tick"}');
 }
 
-function attach(server, { auth, one }) {
+function attach(server, { auth, one, blocked }) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 2048 });
   server.on('upgrade', (req, socket, head) => {
     if (!/^\/(poke\/api\/)?ws\/?(\?.*)?$/.test(req.url || '')) { socket.destroy(); return; }
@@ -20,8 +28,46 @@ function attach(server, { auth, one }) {
     s.alive = true; s.room = null;
     s.on('pong', () => { s.alive = true; });
     s.on('message', async (buf) => {
+      let m; try { m = JSON.parse(String(buf)); } catch { return; }
+      // ----- battle room -----
+      if (m.t === 'room') {
+        try {
+          const me = await auth(m); const room = /^[a-z0-9-]{1,20}$/.test(String(m.room || '')) ? String(m.room) : 'plaza'; leaveLobby(s);
+          if (!lobbies.has(room)) lobbies.set(room, new Map()); const L = lobbies.get(room);
+          if (L.size >= MAX_ROOM && !L.has(Number(me.id))) { send(s, { t: 'error', error: 'The room is full.' }); return; }
+          const old = L.get(Number(me.id)); if (old && old.s !== s) { send(old.s, { t: 'error', error: 'You joined from another window.' }); old.s.lobby = null; try { old.s.close(); } catch { /* ignore */ } }
+          const p = { pid: Number(me.id), name: me.name, x: +m.x || 20, y: +m.y || 13, dir: 1, run: 0, sex: m.sex === 'female' ? 'female' : 'male', s, last: 0, said: 0 };
+          L.set(p.pid, p); s.lobby = { room, pid: p.pid };
+          const info = (q) => ({ pid: q.pid, name: q.name, x: q.x, y: q.y, dir: q.dir, run: q.run, sex: q.sex });
+          send(s, { t: 'room', you: p.pid, room, players: [...L.values()].map(info) }); lobbyAll(room, { t: 'join', p: info(p) }, p.pid);
+        } catch (e) { send(s, { t: 'error', error: 'Sign in first.' }); }
+        return;
+      }
+      if (s.lobby) {
+        const L = lobbies.get(s.lobby.room); const p = L && L.get(s.lobby.pid); if (!p) return;
+        if (m.t === 'pos') {
+          const t = Date.now(); if (t - p.last < 45) return; p.last = t;
+          const x = Math.max(0, Math.min(200, +m.x || 0)), y = Math.max(0, Math.min(200, +m.y || 0)); p.x = x; p.y = y; p.dir = [0, 1, 2, 3].includes(m.dir) ? m.dir : 1; p.run = m.run ? 1 : 0;
+          lobbyAll(s.lobby.room, { t: 'p', pid: p.pid, x, y, dir: p.dir, run: p.run }, p.pid); return;
+        }
+        if (m.t === 'say') {
+          const t = Date.now(); if (t - p.said < 1500) { send(s, { t: 'notice', text: 'Slow down a little.' }); return; }
+          const msg = clean(m.text, 80); if (!msg) return;
+          let bad = false; try { bad = blocked ? await blocked(msg) : false; } catch { /* allow */ }
+          if (bad) { send(s, { t: 'notice', text: "That message isn't allowed." }); return; }
+          p.said = t; roomLog.push({ t, room: s.lobby.room, pid: p.pid, name: p.name, text: msg }); if (roomLog.length > 200) roomLog.shift();
+          lobbyAll(s.lobby.room, { t: 'say', pid: p.pid, name: p.name, text: msg }); return;
+        }
+        if (m.t === 'to') {
+          const target = L.get(parseInt(m.to, 10) || 0); const k = String(m.k || '').replace(/[^a-z_]/g, '').slice(0, 20); if (!target || !k) { send(s, { t: 'notice', text: 'That trainer left the room.' }); return; }
+          const data = JSON.stringify(m.data ?? null); if (data.length > 600) return;
+          send(target.s, { t: 'msg', from: p.pid, name: p.name, k, data: JSON.parse(data) }); return;
+        }
+        if (m.t === 'leave') { leaveLobby(s); return; }
+      }
+      // ----- live battle push -----
       try {
-        const m = JSON.parse(String(buf)); if (m.t !== 'sub') return;
+        if (m.t !== 'sub') return;
         const me = await auth(m); const id = parseInt(m.id, 10) || 0;
         const live = await one('SELECT host, guest FROM pkm_live WHERE id = ?', [id]);
         if (!live || (Number(live.host) !== Number(me.id) && Number(live.guest) !== Number(me.id))) { s.send('{"t":"error","error":"That battle is gone."}'); return; }
@@ -29,10 +75,10 @@ function attach(server, { auth, one }) {
         s.room = id; if (!rooms.has(id)) rooms.set(id, new Set()); rooms.get(id).add(s); s.send('{"t":"ready"}');
       } catch { try { s.send('{"t":"error","error":"Bad request."}'); } catch { /* closed */ } }
     });
-    s.on('close', () => { if (s.room) { const set = rooms.get(s.room); set?.delete(s); if (set && !set.size) rooms.delete(s.room); } });
+    s.on('close', () => { leaveLobby(s); if (s.room) { const set = rooms.get(s.room); set?.delete(s); if (set && !set.size) rooms.delete(s.room); } });
   });
   const timer = setInterval(() => { for (const s of wss.clients) { if (!s.alive) { s.terminate(); continue; } s.alive = false; s.ping(); } }, 25000);
   wss.on('close', () => clearInterval(timer));
   return wss;
 }
-module.exports = { attach, notify, rooms };
+module.exports = { attach, notify, rooms, lobbies, roomLog };

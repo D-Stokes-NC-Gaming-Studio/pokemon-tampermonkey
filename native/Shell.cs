@@ -77,6 +77,11 @@ static class Program
                 bool f3 = he.SpikesFoe >= 1 && he.ToxFoe >= 1 && aiUsed;
                 sb.AppendLine($"FIELD3 spikes={he.SpikesFoe} tox={he.ToxFoe} weather={he.Weather} foeAI={aiUsed}" + (f3 ? "" : " FAILED"));
             }
+            {
+                using var rs = typeof(OverworldPage).Assembly.GetManifestResourceStream("overworld.png"); bool okSheet = false; int opaque = 0;
+                if (rs != null) { using var bm = new Bitmap(rs); okSheet = bm.Width == 384 && bm.Height == 128; for (int x = 0; x < bm.Width; x += 2) for (int y = 0; y < bm.Height; y += 2) if (bm.GetPixel(x, y).A > 0) opaque++; }
+                sb.AppendLine($"ROOM sheet={okSheet} opaquePixels={opaque} available={RoomLink.Available}" + (okSheet && opaque > 500 ? "" : " FAILED"));
+            }
             // evolution + learnset lookups
             var c = await Api.Build(4, 16); var ev = await Api.NextEvolutions(c); sb.AppendLine("evo: " + string.Join(";", ev.Select(x => x.Species + "@" + x.MinLevel)));
             var l = await Api.LearnedAt(c, 17); sb.AppendLine("learn@17: " + string.Join(",", l));
@@ -348,7 +353,7 @@ public partial class MainForm : Form
         coins.Parent = header; sub.Parent = header;
         header.Resize += (_, _) => { coins.Left = header.Width - coins.Width - 20; coins.Top = 12; sub.Left = header.Width - sub.Width - 20; sub.Top = 34; };
         footer.Controls.Add(footText);
-        string[] names = { "Home", "Party", "Battle", "Gyms", "Explore", "Map", "Story", "Frontier", "Daycare", "Camp", "Rewards", "Season", "Trainer", "Garden", "Bag", "Shop", "Pokedex", "Online", "Settings" };
+        string[] names = { "Home", "Party", "Battle", "Gyms", "Explore", "Map", "Room", "Story", "Frontier", "Daycare", "Camp", "Rewards", "Season", "Trainer", "Garden", "Bag", "Shop", "Pokedex", "Online", "Settings" };
         int y = 10;
         foreach (var n in names)
         {
@@ -358,7 +363,7 @@ public partial class MainForm : Form
             side.Controls.Add(b); navs[n] = b; y += 28;
         }
         side.Controls.Add(new Lbl("v" + Api.Version, T.Small, T.Muted) { Left = 14, Top = 600, Anchor = AnchorStyles.Bottom | AnchorStyles.Left });
-        pages["Home"] = new HomePage(); pages["Party"] = new PartyPage(); pages["Battle"] = new BattlePage(); pages["Gyms"] = new GymsPage(); pages["Frontier"] = new FrontierPage(); pages["Pvp"] = new PvpPage(); pages["Daycare"] = new DaycarePage(); pages["Rewards"] = new RewardsPage(); pages["Season"] = new SeasonPage(); pages["Map"] = new MapPage(); pages["Explore"] = new ExplorePage(); pages["Garden"] = new GardenPage(); pages["Camp"] = new CampPage(); pages["Story"] = new StoryPage(); pages["Trainer"] = new TrainerPage();
+        pages["Home"] = new HomePage(); pages["Party"] = new PartyPage(); pages["Battle"] = new BattlePage(); pages["Gyms"] = new GymsPage(); pages["Frontier"] = new FrontierPage(); pages["Pvp"] = new PvpPage(); pages["Daycare"] = new DaycarePage(); pages["Rewards"] = new RewardsPage(); pages["Season"] = new SeasonPage(); pages["Map"] = new MapPage(); pages["Room"] = new OverworldPage(); pages["Explore"] = new ExplorePage(); pages["Garden"] = new GardenPage(); pages["Camp"] = new CampPage(); pages["Story"] = new StoryPage(); pages["Trainer"] = new TrainerPage();
         pages["Bag"] = new BagPage(); pages["Shop"] = new ShopPage(); pages["Pokedex"] = new DexPage(); pages["Online"] = new OnlinePage(); pages["Settings"] = new SettingsPage();
         foreach (var p in pages.Values) content.Controls.Add(p);
         Controls.Add(content); Controls.Add(side); Controls.Add(footer); Controls.Add(header);
@@ -381,7 +386,7 @@ public partial class MainForm : Form
         game.DropDownItems.Add(I("Wild battle", () => { if (GS != null) { Go("Battle"); ((BattlePage)pages["Battle"]).FindWild(); } }, Keys.F5));
         game.DropDownItems.Add(I("Damage calculator...", () => { if (GS != null) { using var cf = new CalcForm(this); cf.ShowDialog(this); } }));
         game.DropDownItems.Add(I("Heal all Pokemon (10 coins)", () => HealAll()));
-        foreach (var n in new[] { "Party", "Gyms", "Explore", "Map", "Story", "Frontier", "Daycare", "Camp", "Rewards", "Season", "Trainer", "Garden", "Bag", "Shop", "Pokedex", "Online" }) { var nn = n; game.DropDownItems.Add(I("Go to " + n, () => { if (GS != null) Go(nn); })); }
+        foreach (var n in new[] { "Party", "Gyms", "Explore", "Map", "Room", "Story", "Frontier", "Daycare", "Camp", "Rewards", "Season", "Trainer", "Garden", "Bag", "Shop", "Pokedex", "Online" }) { var nn = n; game.DropDownItems.Add(I("Go to " + n, () => { if (GS != null) Go(nn); })); }
         var view = new ToolStripMenuItem("&View") { ForeColor = T.Text };
         view.DropDownItems.Add(I("Full screen", () => { if (FormBorderStyle == FormBorderStyle.None) { FormBorderStyle = FormBorderStyle.Sizable; WindowState = FormWindowState.Normal; } else { FormBorderStyle = FormBorderStyle.None; WindowState = FormWindowState.Maximized; } }, Keys.F11));
         var tp = I("Always on top", () => { }); tp.CheckOnClick = true; tp.CheckedChanged += (_, _) => TopMost = tp.Checked; view.DropDownItems.Add(tp);
@@ -481,6 +486,7 @@ public partial class MainForm : Form
         coins.Left = header.Width - coins.Width - 20; sub.Left = header.Width - sub.Width - 20;
     }
 
+    public OnlinePage Pages_Online() => (OnlinePage)pages["Online"];
     public BattlePage Pages_Battle() => (BattlePage)pages["Battle"];
     public PvpPage Pages_Pvp() => (PvpPage)pages["Pvp"];
     public void Save() { if (GS != null) { CheckRibbons(); Api.Save(GS); } }

@@ -7,7 +7,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const when = (t) => (t ? new Date(Number(t) * 1000).toLocaleString() : '-');
 const monTxt = (j) => { try { const m = JSON.parse(j); return `${esc(m.s)} Lv ${Number(m.l) || 1}${m.x ? ' (shiny)' : ''}`; } catch { return '-'; } };
 
-function router({ q, one, count }) {
+function router({ q, one, count, serverLog, push }) {
   const pass = process.env.ADMIN_PASSWORD || '';
   const r = express.Router();
   if (!pass) { r.use((req, res) => res.status(404).send('Not found')); return r; }
@@ -20,7 +20,7 @@ function router({ q, one, count }) {
 <style>body{font:14px system-ui;background:#0e1424;color:#e6ebf7;margin:0}header{background:#1b2a4a;padding:10px 18px;display:flex;gap:14px;align-items:center}header a{color:#ff9900;text-decoration:none;font-weight:600}
 main{padding:18px;max-width:1100px;margin:auto}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #2e3e66;padding:6px 8px;text-align:left}.card{display:inline-block;background:#162038;border:1px solid #2e3e66;border-radius:8px;padding:12px 18px;margin:0 10px 10px 0;min-width:130px}
 .card b{display:block;font-size:22px;color:#ff9900}button{background:#2e3e66;color:#fff;border:0;border-radius:6px;padding:5px 10px;cursor:pointer}button.d{background:#a33}input{background:#162038;color:#fff;border:1px solid #2e3e66;border-radius:6px;padding:6px}form.i{display:inline}.ok{color:#3ddc84}.dim{color:#8fa0c8}</style>
-<header><b>Pokemon Battle admin (Node)</b>${nav ? '<a href="/admin">Dashboard</a><a href="/admin/reports">Reports</a><a href="/admin/players">Players</a><a href="/admin/trades">GTS</a><a href="/admin/wonder">Wonder</a><a href="/admin/live">Live battles</a><a href="/admin/chat">Chat</a><a href="/admin/reportlog">Report log</a><form class="i" method="post" action="/admin/logout"><button>Log out</button></form>' : ''}</header><main>${body}</main>`;
+<header><b>Pokemon Battle admin (Node)</b>${nav ? '<a href="/admin">Dashboard</a><a href="/admin/reports">Reports</a><a href="/admin/players">Players</a><a href="/admin/trades">GTS</a><a href="/admin/wonder">Wonder</a><a href="/admin/live">Live battles</a><a href="/admin/log">Server log</a><a href="/admin/room">Battle room</a><a href="/admin/chat">Chat</a><a href="/admin/reportlog">Report log</a><form class="i" method="post" action="/admin/logout"><button>Log out</button></form>' : ''}</header><main>${body}</main>`;
   const form = (action, fields, label, cls = '') => `<form class="i" method="post" action="/admin/do"><input type="hidden" name="do" value="${esc(action)}">${Object.entries(fields).map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join('')}<button class="${cls}">${esc(label)}</button></form>`;
 
   r.use(express.urlencoded({ extended: false, limit: '8kb' }));
@@ -90,6 +90,26 @@ main{padding:18px;max-width:1100px;margin:auto}table{border-collapse:collapse;wi
     const live = rows.filter((x) => x.status === 'live').length, wait = rows.filter((x) => x.status === 'wait').length;
     const ago = (u) => { const s = t - Number(u); return s < 60 ? s + 's ago' : s < 3600 ? Math.floor(s / 60) + 'm ago' : Math.floor(s / 3600) + 'h ago'; };
     res.send(page('Live battles', flash(req) + `<h2>Live battles</h2><div class="card"><b>${live}</b>fighting now</div><div class="card"><b>${wait}</b>waiting for a guest</div><div class="card"><b>${queued}</b>in quick match queue</div> ${queued ? form('queue_clear', {}, 'Clear queue') : ''}<table><tr><th>#</th><th>Code</th><th>Host</th><th>Guest</th><th>Status</th><th>Mode</th><th>Turn</th><th>Last move</th><th></th></tr>` + rows.map((x) => `<tr><td>${x.id}</td><td>${esc(x.code)}</td><td>${esc(x.host_name)}</td><td>${esc(x.guest_name || '-')}</td><td>${esc(x.status)}</td><td>${Number(x.ranked) ? 'ranked' : 'friendly'}${Number(x.bo) === 3 ? ` bo3 (${x.wins_host}-${x.wins_guest}, game ${x.game})` : ''}</td><td>${x.turn}</td><td>${ago(x.updated)}</td><td>${x.status === 'over' ? '' : form('live_close', { id: x.id }, 'Close', 'd')}</td></tr>`).join('') + '</table>'));
+  });
+  r.get('/log', async (req, res) => {
+    const L = serverLog || { reqs: [], errors: [], total: 0, failed: 0, php: 0, started: Date.now() };
+    const up = Math.floor((Date.now() - L.started) / 60000); const per = {}; for (const x of L.reqs) { const p = per[x.a] || (per[x.a] = { n: 0, bad: 0, ms: 0 }); p.n++; p.ms += x.ms; if (x.status >= 400) p.bad++; }
+    let dbms = '-'; try { const t0 = Date.now(); await one('SELECT 1'); dbms = (Date.now() - t0) + ' ms'; } catch (e) { dbms = 'DOWN: ' + e.message; }
+    const mem = Math.round(process.memoryUsage().rss / 1048576);
+    const cards = { Uptime: up + ' min', Requests: L.total, Failed: L.failed, 'Sent to PHP': L.php, Database: dbms, Memory: mem + ' MB', 'Node': process.version };
+    const top = Object.entries(per).sort((a, b) => b[1].n - a[1].n).slice(0, 12).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v.n}</td><td>${v.bad}</td><td>${Math.round(v.ms / v.n)} ms</td></tr>`).join('');
+    const hh = (t) => new Date(t).toLocaleTimeString();
+    res.send(page('Server log', flash(req) + '<h2>Server log</h2>' + Object.entries(cards).map(([k, v]) => `<div class="card"><b>${esc(v)}</b>${esc(k)}</div>`).join('') +
+      `<h3>Busiest actions (last 500)</h3><table><tr><th>Action</th><th>Calls</th><th>Failed</th><th>Average</th></tr>${top}</table>` +
+      `<h3>Errors (last ${L.errors.length})</h3><table>${L.errors.slice().reverse().map((e) => `<tr><td>${hh(e.t)}</td><td>${esc(e.msg)}</td></tr>`).join('') || '<tr><td>No errors.</td></tr>'}</table>` +
+      `<h3>Latest requests</h3><table><tr><th>Time</th><th>Action</th><th>Status</th><th>ms</th><th>Via</th><th>Visitor</th></tr>${L.reqs.slice(-150).reverse().map((x) => `<tr><td>${hh(x.t)}</td><td>${esc(x.a)}</td><td>${x.status}</td><td>${x.ms}</td><td>${x.php ? 'PHP' : 'Node'}</td><td class="dim">${esc(x.ip)}</td></tr>`).join('')}</table>`));
+  });
+  r.get('/room', (req, res) => {
+    const lobbies = push && push.lobbies ? [...push.lobbies.entries()] : []; const log = push && push.roomLog ? push.roomLog.slice(-150).reverse() : [];
+    const hh = (t) => new Date(t).toLocaleTimeString();
+    res.send(page('Battle room', flash(req) + '<h2>Battle room</h2>' + (lobbies.map(([name, L]) => `<div class="card"><b>${L.size}</b>in "${esc(name)}"</div>`).join('') || '<p>Nobody is in a room.</p>') +
+      '<h3>Who is in there</h3><table><tr><th>#</th><th>Name</th><th>Spot</th></tr>' + lobbies.map(([name, L]) => [...L.values()].map((p) => `<tr><td>${p.pid}</td><td>${esc(p.name)}</td><td>${esc(name)} (${Math.round(p.x)}, ${Math.round(p.y)})</td><td>${form('ban', { id: p.pid }, 'Ban', 'd')}</td></tr>`).join('')).join('') + '</table>' +
+      '<h3>Chat (last 150)</h3><table><tr><th>Time</th><th>Who</th><th>Said</th></tr>' + (log.map((x) => `<tr><td>${hh(x.t)}</td><td>${esc(x.name)} <span class="dim">#${x.pid}</span></td><td>${esc(x.text)}</td></tr>`).join('') || '<tr><td>No messages yet.</td></tr>') + '</table>'));
   });
   const PHRASES = ['Hello everyone!', 'Looking for {x}!', 'Offering {x} on the GTS.', 'Anyone up for a live battle?', 'Join my guild! Tag: {x}', 'Thanks for the trade!', 'GG!', 'Who wants to Wonder Trade?', 'The shared raid boss is almost down!', 'Just caught a shiny {x}!', 'Need help with our guild raid!', 'Good luck, trainers!'];
   r.get('/chat', async (req, res) => {

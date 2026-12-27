@@ -35,9 +35,11 @@ module.exports = function guilds(d) {
   function guildBoss(gid) { const w = week(); const n = parseInt(w.slice(-2), 10) + Number(gid); return { week: w, species: GUILD_BOSSES[n % GUILD_BOSSES.length], level: 80, hp: CFG.guildRaidHp }; }
   const guildTotal = (gid, w) => count('SELECT COALESCE(SUM(dmg), 0) FROM pkm_guild_hits WHERE guild = ? AND week = ?', [gid, w]);
 
-  async function queueTry(me, team, rate) {
+  let appCol = false;
+  async function ensureAppCol() { if (appCol) return; try { await q('ALTER TABLE pkm_queue ADD COLUMN app VARCHAR(10) NULL'); } catch { /* already there */ } appCol = true; }
+  async function queueTry(me, team, rate, app) {
     return tx(async (c) => {
-      const o = await row1(c, 'SELECT player, name, team, rating FROM pkm_queue WHERE player <> ? AND live IS NULL AND created > ? ORDER BY ABS(rating - ?) ASC, created ASC LIMIT 1 FOR UPDATE', [me.id, now() - 120, rate]);
+      const o = await row1(c, 'SELECT player, name, team, rating FROM pkm_queue WHERE player <> ? AND live IS NULL AND created > ? AND app <=> ? ORDER BY ABS(rating - ?) ASC, created ASC LIMIT 1 FOR UPDATE', [me.id, now() - 120, app, rate]);
       if (!o) return null;
       const code = randCode(6), t = now();
       const r = await c.query('INSERT INTO pkm_live (code, host, host_name, host_team, guest, guest_name, guest_team, status, turn, created, updated, ranked, bo) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 1, 1)', [code, o.player, o.name, o.team, me.id, me.name, JSON.stringify(team), 'live', t, t]);
@@ -185,9 +187,9 @@ module.exports = function guilds(d) {
     // ---------- ranked quick match ----------
     async queue_join(inp, me) {
       const team = (Array.isArray(inp.team) ? inp.team : []).slice(0, 6).map(cleanMon); if (!team.length) throw new ApiError('Bring at least one Pokemon.');
-      const rate = (await rating(Number(me.id))).rating; const m = await queueTry(me, team, rate); if (m) { push.notify(m.id); return m; }
+      await ensureAppCol(); const app = slug(inp.app, 10) || null; const rate = (await rating(Number(me.id))).rating; const m = await queueTry(me, team, rate, app); if (m) { push.notify(m.id); return m; }
       await q('DELETE FROM pkm_queue WHERE player = ?', [me.id]);
-      await q('INSERT INTO pkm_queue (player, name, team, rating, live, created) VALUES (?, ?, ?, ?, NULL, ?)', [me.id, me.name, JSON.stringify(team), rate, now()]);
+      await q('INSERT INTO pkm_queue (player, name, team, rating, live, created, app) VALUES (?, ?, ?, ?, NULL, ?, ?)', [me.id, me.name, JSON.stringify(team), rate, now(), app]);
       return { matched: false, waiting: await count('SELECT COUNT(*) FROM pkm_queue WHERE live IS NULL AND created > ?', [now() - 120]) };
     },
     async queue_status(inp, me) {
@@ -195,6 +197,9 @@ module.exports = function guilds(d) {
       if (r.live) { await q('DELETE FROM pkm_queue WHERE player = ?', [me.id]); return { matched: true, id: Number(r.live), role: 'host' }; }
       await q('UPDATE pkm_queue SET created = ? WHERE player = ?', [now(), me.id]);
       return { matched: false, queued: true, waiting: await count('SELECT COUNT(*) FROM pkm_queue WHERE live IS NULL AND created > ?', [now() - 120]) };
+    },
+    async queue_size(inp, me) {
+      return { waiting: await count('SELECT COUNT(*) FROM pkm_queue WHERE live IS NULL AND created > ?', [now() - 120]), battles: await count("SELECT COUNT(*) FROM pkm_live WHERE status = 'live' AND updated > ?", [now() - 600]) };
     },
     async queue_leave(inp, me) { await q('DELETE FROM pkm_queue WHERE player = ? AND live IS NULL', [me.id]); return {}; },
   };
