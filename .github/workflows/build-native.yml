@@ -1,0 +1,99 @@
+name: Build Pokemon Battle Setup.exe
+
+# Runs when you push a tag like native-v2.14.0 (it also makes the GitHub release and updates native/latest.json),
+# or by hand from the Actions tab (it only builds and keeps the files as a download).
+on:
+  push:
+    tags: ['native-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Read the version
+        id: ver
+        shell: pwsh
+        run: |
+          $m = Select-String -Path native/Model.cs -Pattern 'Version = "([0-9.]+)"' | Select-Object -First 1
+          $v = $m.Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Version $v"
+
+      - name: Build the app
+        shell: pwsh
+        working-directory: native
+        run: dotnet publish -c Release -o out
+
+      - name: Headless self-test
+        shell: pwsh
+        working-directory: native
+        continue-on-error: true
+        run: |
+          $env:PKM_SIM = "1"; $env:PKM_DATA = "$env:RUNNER_TEMP\pkmdata"
+          $p = Start-Process .\out\PokemonBattleNative.exe -PassThru -WindowStyle Hidden
+          if (-not $p.WaitForExit(240000)) { $p.Kill() }
+          $f = "$env:TEMP\pkm-sim.txt"
+          if (Test-Path $f) { Get-Content $f | Select-String 'SIM OK|PAGES|FAILED|FIELD|SEASON|ROTATION'; if (Select-String -Path $f -Pattern 'FAILED') { throw 'Self-test FAILED' } }
+          else { throw 'No self-test result file' }
+
+      - name: Build Setup.exe
+        shell: pwsh
+        working-directory: installer
+        run: |
+          Copy-Item ..\native\out\PokemonBattleNative.exe app.exe -Force
+          & "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /optimize /out:"Pokemon Battle Setup.exe" /win32icon:..\native\app.ico /resource:app.exe,app.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll Setup.cs
+          if (-not (Test-Path "Pokemon Battle Setup.exe")) { throw 'csc failed' }
+          New-Item -ItemType Directory ..\dist -Force | Out-Null
+          Copy-Item "Pokemon Battle Setup.exe" ..\dist\Pokemon.Battle.Setup.exe
+
+      - name: Write latest.json
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $h = (Get-FileHash dist\Pokemon.Battle.Setup.exe -Algorithm SHA256).Hash
+          $url = "https://github.com/${{ github.repository }}/releases/download/native-v$v/Pokemon.Battle.Setup.exe"
+          @{ url = $url; version = $v; sha256 = $h } | ConvertTo-Json | Set-Content dist\latest.json -Encoding utf8
+          Get-Content dist\latest.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pokemon-battle-setup
+          path: |
+            dist/Pokemon.Battle.Setup.exe
+            dist/latest.json
+
+      - name: Make the release
+        if: startsWith(github.ref, 'refs/tags/native-v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release create $tag dist\Pokemon.Battle.Setup.exe --title "Pokemon Battle Native ${{ steps.ver.outputs.version }}" --notes "Native Windows app. Run the Setup. The app updates itself from now on." 2>&1
+          if ($LASTEXITCODE -ne 0) { gh release upload $tag dist\Pokemon.Battle.Setup.exe --clobber }
+
+      - name: Update native/latest.json on main
+        if: startsWith(github.ref, 'refs/tags/native-v')
+        shell: pwsh
+        run: |
+          Copy-Item dist\latest.json $env:RUNNER_TEMP\latest.json
+          git fetch origin main
+          git checkout -B main origin/main
+          New-Item -ItemType Directory native -Force | Out-Null
+          Copy-Item $env:RUNNER_TEMP\latest.json native\latest.json -Force
+          git config user.name "github-actions"
+          git config user.email "actions@users.noreply.github.com"
+          git add native/latest.json
+          git diff --cached --quiet; if ($LASTEXITCODE -ne 0) { git commit -m "native: latest.json ${{ steps.ver.outputs.version }}"; git push origin main }

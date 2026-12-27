@@ -1,0 +1,21 @@
+# Only index.php is public. config.php, lib.php, schema.sql and notes can't be opened from the web.
+Options -Indexes
+<FilesMatch "\.(sql|md|txt|log|sample\.php)$">
+  Require all denied
+</FilesMatch>
+<Files "config.php">
+  Require all denied
+</Files>
+<Files "social.php">
+  Require all denied
+</Files>
+<Files "more.php">
+  Require all denied
+</Files>
+<Files "extra.php">
+  Require all denied
+</Files>
+<Files "lib.php">
+  Require all denied
+</Files>
+DirectoryIndex index.php
