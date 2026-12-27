@@ -3,6 +3,11 @@
 Windows app (no browser). Download `Pokemon.Battle.Setup.exe` from the release and run it. The app updates itself.
 Each section below is the text of that GitHub release.
 
+## 2.18.0
+**Battle room: outfits and emotes.**
+- Your room sprite wears the outfit you picked on the Trainer page (the cap and jacket take its colours). Others see it too.
+- 8 emotes (Heart, Wow, Huh?, Smile, Sad, Music, Angry, Zzz). Press keys 1 to 8 or click the buttons. A bubble shows over your head for 3 seconds.
+- `build.ps1` builds, tests and copies to `dist` in one go, and can bump the version.
 ## 2.17.0
 **Battle room.** A new "Room" page where trainers walk around as 32x32 sprites (walk, Shift to run, male or female look).
 - Chat with Enter (80 letters, blocked words are refused). Chat bubbles show over heads.

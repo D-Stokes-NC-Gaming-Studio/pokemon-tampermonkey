@@ -256,7 +256,7 @@ public static class Api
         if (!url.StartsWith("https://")) throw new Exception("The address must start with https://");
         Directory.CreateDirectory(DataDir); File.WriteAllText(ServerFile, url); baseCache = null;
     }
-    public const string Version = "2.17.0";
+    public const string Version = "2.18.0";
 
     // ---------- PokeAPI ----------
     public static async Task<JsonNode> Get(string url)
