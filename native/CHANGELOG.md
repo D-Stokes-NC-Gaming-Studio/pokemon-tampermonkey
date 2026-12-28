@@ -3,6 +3,14 @@
 Windows app (no browser). Download `Pokemon.Battle.Setup.exe` from the release and run it. The app updates itself.
 Each section below is the text of that GitHub release.
 
+## 2.19.0
+**Battle room update.**
+- **One room per region.** Nine themed maps: Kanto town, Johto shrine, Hoenn lake and palms, Sinnoh snow, Unova city blocks, Kalos hedge garden, Alola beach, Galar fields, Paldea desert. Pick one with the Region button.
+- **Battle pads.** Stand on one red pad while another trainer stands on the other, and a battle challenge is sent.
+- **Pets.** A Pokemon follows you around, and others see it follow you. Pick it with the Pet button.
+- **Mute and block.** Click a trainer to mute their chat or block them (hidden, no requests). The Chat button turns all chat off or clears your lists.
+- Outfits now also recolour the female sprite.
+- Fix: holding Shift with an arrow key no longer jumps to the chat box.
 ## 2.18.0
 **Battle room: outfits and emotes.**
 - Your room sprite wears the outfit you picked on the Trainer page (the cap and jacket take its colours). Others see it too.

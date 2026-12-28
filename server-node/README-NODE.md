@@ -16,7 +16,7 @@ Still on PHP (forwarded): replays, contests, profile, dex sync, Battle Tower, co
 Three layers: unknown actions go to PHP; if a Node action crashes, the same call is tried on PHP; if Node is down, the game itself switches to PHP. Settings in the game has a status light (green, orange = on PHP backup, red).
 
 ## Battle room (walking lobby)
-The game page **Room** shows trainers walking around (a 32x32 sprite each). Over the same WebSocket (/ws) they chat (80 letters, blocked-word filter, 1 message per 1.5 s), challenge each other to a friendly battle and trade. Players show their outfit and can use 8 emotes. Nothing about the room is saved in the database. The admin **Battle room** page shows who is in and the last 150 chat lines.
+The game page **Room** shows trainers walking around (a 32x32 sprite each). Over the same WebSocket (/ws) they chat (80 letters, blocked-word filter, 1 message per 1.5 s), challenge each other to a friendly battle and trade. Players show their outfit, a pet and can use 8 emotes. Each region has its own room (plaza-kanto, ...). Nothing about the room is saved in the database. The admin **Battle room** page shows who is in and the last 150 chat lines.
 Also in Node now: tower_start/win/end (Battle Tower), community, community_catch, community_claim, replay_share, replay_get, contest_enter/board/claim, queue_size.
 Quick match only pairs players who use this app (the queue has an pp column), so a native player never lands in a web-game battle.
 

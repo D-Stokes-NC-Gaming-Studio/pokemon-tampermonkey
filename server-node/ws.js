@@ -36,9 +36,9 @@ function attach(server, { auth, one, blocked }) {
           if (!lobbies.has(room)) lobbies.set(room, new Map()); const L = lobbies.get(room);
           if (L.size >= MAX_ROOM && !L.has(Number(me.id))) { send(s, { t: 'error', error: 'The room is full.' }); return; }
           const old = L.get(Number(me.id)); if (old && old.s !== s) { send(old.s, { t: 'error', error: 'You joined from another window.' }); old.s.lobby = null; try { old.s.close(); } catch { /* ignore */ } }
-          const p = { pid: Number(me.id), name: me.name, x: +m.x || 20, y: +m.y || 13, dir: 1, run: 0, sex: m.sex === 'female' ? 'female' : 'male', outfit: /^[a-z0-9-]{1,20}$/.test(String(m.outfit || '')) ? String(m.outfit) : 'rookie', s, last: 0, said: 0, emoted: 0 };
+          const p = { pid: Number(me.id), name: me.name, x: +m.x || 20, y: +m.y || 13, dir: 1, run: 0, sex: m.sex === 'female' ? 'female' : 'male', outfit: /^[a-z0-9-]{1,20}$/.test(String(m.outfit || '')) ? String(m.outfit) : 'rookie', s, pet: Math.max(0, Math.min(1025, parseInt(m.pet, 10) || 0)), last: 0, said: 0, emoted: 0 };
           L.set(p.pid, p); s.lobby = { room, pid: p.pid };
-          const info = (q) => ({ pid: q.pid, name: q.name, x: q.x, y: q.y, dir: q.dir, run: q.run, sex: q.sex, outfit: q.outfit });
+          const info = (q) => ({ pid: q.pid, name: q.name, x: q.x, y: q.y, dir: q.dir, run: q.run, sex: q.sex, outfit: q.outfit, pet: q.pet });
           send(s, { t: 'room', you: p.pid, room, players: [...L.values()].map(info) }); lobbyAll(room, { t: 'join', p: info(p) }, p.pid);
         } catch (e) { send(s, { t: 'error', error: 'Sign in first.' }); }
         return;
@@ -50,6 +50,7 @@ function attach(server, { auth, one, blocked }) {
           const x = Math.max(0, Math.min(200, +m.x || 0)), y = Math.max(0, Math.min(200, +m.y || 0)); p.x = x; p.y = y; p.dir = [0, 1, 2, 3].includes(m.dir) ? m.dir : 1; p.run = m.run ? 1 : 0;
           lobbyAll(s.lobby.room, { t: 'p', pid: p.pid, x, y, dir: p.dir, run: p.run }, p.pid); return;
         }
+        if (m.t === 'pet') { p.pet = Math.max(0, Math.min(1025, parseInt(m.pet, 10) || 0)); lobbyAll(s.lobby.room, { t: 'pet', pid: p.pid, pet: p.pet }, p.pid); return; }
         if (m.t === 'emote') {
           const t = Date.now(); if (t - p.emoted < 700) return; p.emoted = t; const e = Math.max(0, Math.min(7, parseInt(m.e, 10) || 0));
           lobbyAll(s.lobby.room, { t: 'emote', pid: p.pid, e }); return;

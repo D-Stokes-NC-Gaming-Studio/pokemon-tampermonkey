@@ -12,7 +12,7 @@ public static class RoomLink
     public static void Stop() { try { cts?.Cancel(); ws?.Dispose(); } catch { } ws = null; cts = null; }
     public static bool Available => Api.BaseUrl != Api.ServerBase && Api.BaseUrl.StartsWith("https://");
 
-    public static async Task<string> Connect(GameState gs, string sex, string outfit, float x, float y)
+    public static async Task<string> Connect(GameState gs, string sex, string outfit, string room, int pet, float x, float y)
     {
         Stop(); if (gs?.Online == null) return "Make an online account first (Online page).";
         if (!Available) return "The battle room needs the Node server. Set it in Settings > Server address.";
@@ -20,7 +20,7 @@ public static class RoomLink
         try
         {
             using (var t = CancellationTokenSource.CreateLinkedTokenSource(my.Token)) { t.CancelAfter(6000); await sock.ConnectAsync(new Uri("wss://" + new Uri(Api.BaseUrl).Authority + "/ws"), t.Token); }
-            Send(new { t = "room", pid = gs.Online.Pid, sec = gs.Online.Sec, room = "plaza", sex, outfit, x, y });
+            Send(new { t = "room", pid = gs.Online.Pid, sec = gs.Online.Sec, room, sex, outfit, pet, x, y });
             _ = Task.Run(async () =>
             {
                 var buf = new byte[8192]; var sb = new System.Text.StringBuilder();
@@ -48,40 +48,109 @@ public static class RoomLink
     }
 }
 
+/// <summary>Look of one region's room: colours, and what is built in it.</summary>
+public record RoomTheme(string Id, Color G1, Color G2, Color Path, Color Stone1, Color Stone2, Color Tree, Color Trunk, Color Water, Color Wall, Color Roof, Color Deco1, Color Deco2, string TreeKind, string Layout, int Density);
+
+public static class RoomMaps
+{
+    public const int W = 40, H = 26;
+    // tile types: 0 ground, 1 path, 2 tree, 3 water, 4 plaza stone, 5 flower or deco (walkable), 6 building or wall, 7 rock
+    public static readonly RoomTheme[] Themes =
+    {
+        new("kanto", Color.FromArgb(78, 160, 84), Color.FromArgb(72, 152, 78), Color.FromArgb(196, 170, 118), Color.FromArgb(150, 154, 170), Color.FromArgb(138, 142, 158), Color.FromArgb(28, 120, 56), Color.FromArgb(120, 76, 40), Color.FromArgb(52, 112, 190), Color.FromArgb(236, 230, 214), Color.FromArgb(200, 60, 60), Color.FromArgb(255, 220, 90), Color.FromArgb(250, 120, 160), "round", "town", 9),
+        new("johto", Color.FromArgb(96, 150, 70), Color.FromArgb(90, 142, 64), Color.FromArgb(190, 160, 110), Color.FromArgb(160, 150, 140), Color.FromArgb(146, 136, 126), Color.FromArgb(200, 110, 40), Color.FromArgb(110, 70, 36), Color.FromArgb(60, 120, 180), Color.FromArgb(150, 90, 60), Color.FromArgb(70, 70, 120), Color.FromArgb(255, 170, 60), Color.FromArgb(220, 90, 60), "round", "shrine", 6),
+        new("hoenn", Color.FromArgb(70, 170, 90), Color.FromArgb(64, 162, 84), Color.FromArgb(226, 206, 150), Color.FromArgb(190, 180, 160), Color.FromArgb(176, 166, 146), Color.FromArgb(30, 140, 70), Color.FromArgb(130, 90, 50), Color.FromArgb(40, 150, 210), Color.FromArgb(240, 236, 220), Color.FromArgb(60, 140, 200), Color.FromArgb(255, 120, 80), Color.FromArgb(255, 230, 100), "palm", "lake", 10),
+        new("sinnoh", Color.FromArgb(226, 232, 242), Color.FromArgb(214, 222, 236), Color.FromArgb(180, 170, 160), Color.FromArgb(170, 180, 200), Color.FromArgb(156, 168, 190), Color.FromArgb(40, 100, 70), Color.FromArgb(90, 60, 40), Color.FromArgb(150, 200, 240), Color.FromArgb(200, 206, 220), Color.FromArgb(90, 110, 160), Color.FromArgb(180, 210, 250), Color.FromArgb(255, 255, 255), "pine", "frozen", 6),
+        new("unova", Color.FromArgb(150, 154, 160), Color.FromArgb(142, 146, 152), Color.FromArgb(110, 112, 120), Color.FromArgb(170, 172, 180), Color.FromArgb(158, 160, 170), Color.FromArgb(60, 130, 80), Color.FromArgb(90, 70, 50), Color.FromArgb(60, 110, 170), Color.FromArgb(120, 130, 150), Color.FromArgb(70, 90, 130), Color.FromArgb(255, 210, 60), Color.FromArgb(200, 80, 80), "round", "city", 0),
+        new("kalos", Color.FromArgb(110, 176, 110), Color.FromArgb(102, 168, 104), Color.FromArgb(214, 196, 170), Color.FromArgb(206, 200, 210), Color.FromArgb(192, 186, 198), Color.FromArgb(40, 120, 60), Color.FromArgb(120, 80, 50), Color.FromArgb(80, 150, 220), Color.FromArgb(244, 238, 230), Color.FromArgb(110, 130, 200), Color.FromArgb(240, 120, 170), Color.FromArgb(255, 235, 120), "round", "garden", 12),
+        new("alola", Color.FromArgb(236, 220, 160), Color.FromArgb(228, 210, 148), Color.FromArgb(214, 190, 130), Color.FromArgb(230, 214, 176), Color.FromArgb(218, 202, 164), Color.FromArgb(40, 160, 90), Color.FromArgb(140, 100, 60), Color.FromArgb(30, 170, 220), Color.FromArgb(250, 244, 230), Color.FromArgb(240, 140, 70), Color.FromArgb(255, 110, 140), Color.FromArgb(255, 220, 80), "palm", "shore", 10),
+        new("galar", Color.FromArgb(86, 150, 80), Color.FromArgb(80, 142, 74), Color.FromArgb(176, 160, 130), Color.FromArgb(158, 158, 164), Color.FromArgb(144, 144, 150), Color.FromArgb(36, 110, 56), Color.FromArgb(100, 70, 40), Color.FromArgb(70, 120, 180), Color.FromArgb(150, 148, 150), Color.FromArgb(110, 70, 60), Color.FromArgb(240, 210, 90), Color.FromArgb(200, 120, 220), "round", "fields", 8),
+        new("paldea", Color.FromArgb(214, 184, 120), Color.FromArgb(206, 176, 112), Color.FromArgb(180, 146, 96), Color.FromArgb(206, 190, 150), Color.FromArgb(194, 178, 140), Color.FromArgb(70, 140, 70), Color.FromArgb(110, 90, 60), Color.FromArgb(70, 140, 190), Color.FromArgb(220, 190, 150), Color.FromArgb(180, 90, 70), Color.FromArgb(240, 120, 90), Color.FromArgb(250, 220, 100), "cactus", "desert", 7),
+    };
+    public static RoomTheme Get(string id) => Themes.FirstOrDefault(t => t.Id == id) ?? Themes[0];
+    static int Hash(int x, int y, int salt) { unchecked { int h = x * 73856093 ^ y * 19349663 ^ salt * 83492791 ^ 0x5bd1e995; h ^= h >> 13; h *= 0x5bd1e995; h ^= h >> 15; return h & 0x7fffffff; } }
+    static void Box(byte[,] m, int x0, int y0, int x1, int y1, byte t) { for (int x = x0; x <= x1; x++) for (int y = y0; y <= y1; y++) if (x > 0 && y > 0 && x < W - 1 && y < H - 1) m[x, y] = t; }
+
+    public static byte[,] Build(string region)
+    {
+        var th = Get(region); var m = new byte[W, H]; int salt = Array.IndexOf(Themes, th) + 1;
+        bool city = th.Layout == "city";
+        for (int x = 0; x < W; x++) for (int y = 0; y < H; y++)
+        {
+            byte t = 0;
+            bool border = x == 0 || y == 0 || x == W - 1 || y == H - 1;
+            if (border) t = (byte)(city || th.Layout == "fields" ? 6 : 2);
+            else if (x >= 16 && x <= 24 && y >= 9 && y <= 16) t = 4;
+            else if (y == 12 || y == 13 || x == 19 || x == 20) t = 1;
+            else
+            {
+                bool nearPlaza = Math.Abs(x - 20) + Math.Abs(y - 13) < 7;
+                int h = Hash(x, y, salt);
+                if (!nearPlaza && th.Density > 0 && h % (th.Density + 3) == 0) t = (byte)(th.Layout == "desert" && h % 2 == 0 ? 7 : 2);
+                else if (h % 15 == 0) t = 5;
+            }
+            m[x, y] = t;
+        }
+        switch (th.Layout)
+        {
+            case "town": Box(m, 4, 3, 7, 5, 6); Box(m, 31, 19, 35, 21, 6); Box(m, 30, 3, 35, 6, 3); break;
+            case "shrine": Box(m, 5, 3, 7, 6, 6); Box(m, 6, 2, 6, 2, 6); Box(m, 31, 3, 34, 5, 6); Box(m, 3, 18, 8, 22, 3); break;
+            case "lake": Box(m, 2, 17, 10, 23, 3); Box(m, 28, 2, 36, 6, 3); break;
+            case "frozen": Box(m, 27, 17, 36, 23, 3); Box(m, 3, 3, 8, 7, 3); Box(m, 31, 3, 34, 5, 6); break;
+            case "city": Box(m, 3, 2, 8, 8, 6); Box(m, 30, 2, 36, 8, 6); Box(m, 3, 17, 8, 23, 6); Box(m, 30, 17, 36, 23, 6); Box(m, 11, 3, 14, 6, 6); Box(m, 25, 19, 28, 23, 6); break;
+            case "garden": for (int x = 3; x <= 14; x++) { if (x != 8 && x != 9) m[x, 5] = 2; if (x != 8 && x != 9) m[x, 20] = 2; } for (int x = 25; x <= 36; x++) { if (x != 31 && x != 32) m[x, 5] = 2; if (x != 31 && x != 32) m[x, 20] = 2; } break;
+            case "shore": Box(m, 33, 1, 38, 24, 3); Box(m, 31, 8, 32, 16, 3); Box(m, 4, 3, 7, 5, 6); break;
+            case "fields": for (int x = 2; x <= 13; x++) { if (x != 7) { m[x, 4] = 6; m[x, 21] = 6; } } for (int x = 26; x <= 37; x++) { if (x != 32) { m[x, 4] = 6; m[x, 21] = 6; } } Box(m, 3, 7, 5, 9, 7); break;
+            case "desert": Box(m, 3, 3, 6, 5, 7); Box(m, 30, 18, 35, 22, 7); Box(m, 31, 3, 34, 6, 3); break;
+        }
+        // keep the paths, plaza and spawn clear whatever was built
+        for (int x = 1; x < W - 1; x++) for (int y = 1; y < H - 1; y++) { bool keep = (x >= 16 && x <= 24 && y >= 9 && y <= 16) || y == 12 || y == 13 || x == 19 || x == 20; if (keep) m[x, y] = (byte)((x >= 16 && x <= 24 && y >= 9 && y <= 16) ? 4 : 1); }
+        return m;
+    }
+}
+
 /// <summary>A walking lobby. See other trainers run around, chat, challenge them to a battle and trade.</summary>
 public class OverworldPage : Page
 {
-    const int TS = 32, WW = 40, WH = 26; const float Scale = 1.5f;
-    class RP { public int Pid; public string Name; public float X, Y, TX, TY; public int Dir = 1; public bool Run, Moving; public string Sex = "male", Outfit = "rookie"; public string Say; public long SayAt, LastMove; public int Emote = -1; public long EmoteAt; }
+    const int TS = 32, WW = RoomMaps.W, WH = RoomMaps.H; const float Scale = 1.5f;
+    static readonly (int x, int y)[] Pads = { (18, 11), (22, 14) };
+    class RP { public int Pid; public string Name; public float X, Y, TX, TY; public int Dir = 1; public bool Run, Moving; public string Sex = "male", Outfit = "rookie"; public string Say; public long SayAt, LastMove; public int Emote = -1; public long EmoteAt; public int Pet; public List<PointF> Trail = new(); }
+    record PetOpt(int Id, string Text);
     readonly Dictionary<int, RP> others = new();
     readonly List<(string name, string text, long at)> chat = new();
-    readonly byte[,] map = new byte[WW, WH];
+    byte[,] map; RoomTheme theme; string region = "kanto";
     readonly Bitmap sheet;
     readonly Canvas cv = new() { Dock = DockStyle.Fill };
     readonly TextBox box = new() { Dock = DockStyle.Bottom, BackColor = T.Card2, ForeColor = T.Text, BorderStyle = BorderStyle.FixedSingle, Font = T.Body, MaxLength = 80 };
     readonly System.Windows.Forms.Timer tm = new() { Interval = 33 };
     readonly HashSet<Keys> keys = new();
-    float px = 20 * TS, py = 13 * TS; int dir = 1; bool run, moved; long lastSend, lastBuzz; int me = -1; string status = "Connecting...";
-    string sex = "male"; int myEmote = -1; long myEmoteAt; readonly Dictionary<string, Bitmap> sheets = new();
+    float px = 20 * TS, py = 13 * TS; int dir = 1; bool run, moved; long lastSend; int me = -1; string status = "Connecting...";
+    string sex = "male"; int myEmote = -1; long myEmoteAt; readonly Dictionary<string, Bitmap> sheets = new(); string sayMe; long sayMeAt;
     readonly Dictionary<int, Mon> pendingOffer = new(), pendingGive = new(); readonly Dictionary<int, int> myOffers = new();
+    readonly List<PointF> myTrail = new(); readonly Dictionary<int, Image> petImg = new(); readonly HashSet<int> petLoading = new();
+    readonly Dictionary<int, long> padCooldown = new(); int tickN; bool chatOff; Btn bChat, bPet, bRegion;
 
     class Canvas : Control
     {
         public Canvas() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.Selectable | ControlStyles.ResizeRedraw, true); TabStop = true; }
-        protected override bool IsInputKey(Keys k) => k is Keys.Up or Keys.Down or Keys.Left or Keys.Right || base.IsInputKey(k);
+        // Shift+arrow must stay a game key (it is "run"), not move the focus to the chat box
+        protected override bool IsInputKey(Keys k) { var c = k & Keys.KeyCode; return c is Keys.Up or Keys.Down or Keys.Left or Keys.Right or Keys.ShiftKey or Keys.ControlKey || base.IsInputKey(k); }
     }
 
     public OverworldPage()
     {
         try { var s = typeof(OverworldPage).Assembly.GetManifestResourceStream("overworld.png"); sheet = s == null ? null : new Bitmap(s); } catch { }
-        BuildMap();
-        var top = new Panel { Dock = DockStyle.Top, Height = 44, BackColor = T.Bg };
+        SetRegion("kanto");
+        var top = new Panel { Dock = DockStyle.Top, Height = 74, BackColor = T.Bg };
         var h = UI.H("Battle room"); h.Left = 0; h.Top = 0; top.Controls.Add(h);
-        var look = UI.B("Change look", () => { sex = sex == "male" ? "female" : "male"; App.GS.RoomSex = sex; App.Save(); Join(); }, false, 130); look.Left = 230; look.Top = 4; look.Height = 34; top.Controls.Add(look);
-        var help = new Lbl("Arrows/WASD walk, Shift runs, Enter chats, keys 1-8 emotes, click a trainer.", T.Small, T.Muted) { Left = 370, Top = 4 }; top.Controls.Add(help);
-        for (int i = 0; i < 8; i++) { int k = i; var eb = new Btn { Text = EmoteNames[i], Left = 370 + i * 62, Top = 22, Width = 58, Height = 20, Font = T.F(7.5f) }; eb.Click += (_, _) => { SendEmote(k); cv.Focus(); }; top.Controls.Add(eb); }
+        var look = UI.B("Look", () => { sex = sex == "male" ? "female" : "male"; App.GS.RoomSex = sex; App.Save(); Join(); }, false, 80); look.Left = 210; look.Top = 4; look.Height = 30; top.Controls.Add(look);
+        bRegion = UI.B("Region", () => PickRegion(), false, 150); bRegion.Left = 296; bRegion.Top = 4; bRegion.Height = 30; top.Controls.Add(bRegion);
+        bPet = UI.B("Pet", () => PickPet(), false, 150); bPet.Left = 452; bPet.Top = 4; bPet.Height = 30; top.Controls.Add(bPet);
+        bChat = UI.B("Chat: on", () => ChatMenu(), false, 100); bChat.Left = 608; bChat.Top = 4; bChat.Height = 30; top.Controls.Add(bChat);
+        var help = new Lbl("Arrows/WASD walk, Shift runs, Enter chats, keys 1-8 emotes, click a trainer. Stand on both red pads to battle.", T.Small, T.Muted) { Left = 0, Top = 38 }; top.Controls.Add(help);
+        for (int i = 0; i < 8; i++) { int k = i; var eb = new Btn { Text = EmoteNames[i], Left = i * 64, Top = 52, Width = 60, Height = 20, Font = T.F(7.5f) }; eb.Click += (_, _) => { SendEmote(k); cv.Focus(); }; top.Controls.Add(eb); }
         Controls.Add(cv); Controls.Add(box); Controls.Add(top); cv.BringToFront();
-        cv.Paint += Draw; cv.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { box.Focus(); e.Handled = true; } else if (e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D8 && !e.Control) { SendEmote(e.KeyCode - Keys.D1); e.Handled = true; } else keys.Add(e.KeyCode); }; cv.KeyUp += (_, e) => keys.Remove(e.KeyCode);
+        cv.Paint += Draw; cv.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { box.Focus(); e.Handled = true; } else if (e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D8 && !e.Control) { SendEmote(e.KeyCode - Keys.D1); e.Handled = true; } else keys.Add(e.KeyCode); e.SuppressKeyPress = true; }; cv.KeyUp += (_, e) => keys.Remove(e.KeyCode);
         cv.LostFocus += (_, _) => keys.Clear(); cv.MouseDown += (_, e) => { cv.Focus(); if (e.Button == MouseButtons.Left || e.Button == MouseButtons.Right) Click(e.Location); };
         box.KeyDown += (_, e) =>
         {
@@ -93,66 +162,73 @@ public class OverworldPage : Page
     }
 
     // ---------- the world ----------
-    static int H(int x, int y) { unchecked { int h = x * 73856093 ^ y * 19349663 ^ 0x5bd1e995; h ^= h >> 13; h *= 0x5bd1e995; return h & 0x7fffffff; } }
-    void BuildMap()
-    {
-        for (int x = 0; x < WW; x++) for (int y = 0; y < WH; y++)
-        {
-            byte t = 0;
-            if (x == 0 || y == 0 || x == WW - 1 || y == WH - 1) t = 2;
-            else if (x >= 2 && x <= 7 && y >= 2 && y <= 6) t = (byte)((x == 2 || x == 7 || y == 2 || y == 6) && H(x, y) % 3 == 0 ? 5 : 3);
-            else if (x >= 16 && x <= 24 && y >= 9 && y <= 16) t = 4;
-            else if (y == 12 || y == 13 || x == 19 || x == 20) t = 1;
-            else if (H(x, y) % 9 == 0 && Math.Abs(x - 20) + Math.Abs(y - 13) > 5) t = 2;
-            else if (H(x, y) % 17 == 0) t = 5;
-            map[x, y] = t;
-        }
-    }
-    bool Solid(float x, float y) { int tx = (int)Math.Floor(x / TS), ty = (int)Math.Floor(y / TS); if (tx < 0 || ty < 0 || tx >= WW || ty >= WH) return true; var t = map[tx, ty]; return t == 2 || t == 3; }
+    void SetRegion(string r) { region = r; theme = RoomMaps.Get(r); map = RoomMaps.Build(r); }
+    bool Solid(float x, float y) { int tx = (int)Math.Floor(x / TS), ty = (int)Math.Floor(y / TS); if (tx < 0 || ty < 0 || tx >= WW || ty >= WH) return true; var t = map[tx, ty]; return t is 2 or 3 or 6 or 7; }
     bool Blocked(float x, float y) => Solid(x - 8, y) || Solid(x + 8, y) || Solid(x - 8, y - 8) || Solid(x + 8, y - 8);
+    static int PadAt(float x, float y) { for (int i = 0; i < Pads.Length; i++) { var (bx, by) = Pads[i]; if (x >= bx * TS && x < (bx + 2) * TS && y >= by * TS && y < (by + 2) * TS + 8) return i; } return -1; }
+    List<int> Muted => App.GS.RoomMuted; List<int> Blockd => App.GS.RoomBlocked;
+    bool IsBlocked(int pid) => App.GS != null && App.GS.RoomBlocked.Contains(pid);
+    bool IsMuted(int pid) => chatOff || (App.GS != null && (App.GS.RoomMuted.Contains(pid) || App.GS.RoomBlocked.Contains(pid)));
 
     // ---------- connection ----------
-    public override void OnShow() { if (Environment.GetEnvironmentVariable("PKM_SIM") != null || Environment.GetEnvironmentVariable("PKM_PAGE") != null) return; sex = App.GS?.RoomSex ?? "male"; Join(); tm.Start(); cv.Focus(); }
+    public override void OnShow()
+    {
+        if (Environment.GetEnvironmentVariable("PKM_SIM") != null || Environment.GetEnvironmentVariable("PKM_PAGE") != null) return;
+        sex = App.GS?.RoomSex ?? "male"; var want = string.IsNullOrEmpty(App.GS?.RoomRegion) ? (App.GS?.Region ?? "kanto") : App.GS.RoomRegion; if (RoomMaps.Themes.All(t => t.Id != want)) want = "kanto";
+        if (want != region || map == null) { SetRegion(want); px = 20 * TS; py = 13 * TS; }
+        UpdateButtons(); Join(); tm.Start(); cv.Focus();
+    }
+    void UpdateButtons() { bRegion.Text = "Region: " + Api.Cap(region); var pid = App.GS?.RoomPet ?? 0; bPet.Text = pid > 0 ? "Pet: " + Api.Cap(Api.Cap(PetName(pid))) : "Pet: none"; }
+    string PetName(int id) { var m = App.GS.Party.Concat(App.GS.Box).FirstOrDefault(x => x.Id == id); return m?.Name ?? "#" + id; }
     async void Join()
     {
-        others.Clear(); status = "Connecting...";
-        var err = await RoomLink.Connect(App.GS, sex, App.GS.Outfit ?? "rookie", px / TS, py / TS);
-        status = err ?? "In the room"; if (err != null) App.Toast(err, true);
+        others.Clear(); status = "Connecting..."; myTrail.Clear();
+        var err = await RoomLink.Connect(App.GS, sex, App.GS.Outfit ?? "rookie", "plaza-" + region, App.GS.RoomPet, px / TS, py / TS);
+        status = err ?? "In the " + Api.Cap(region) + " room"; if (err != null) App.Toast(err, true);
     }
     void Leave() { tm.Stop(); RoomLink.Send(new { t = "leave" }); RoomLink.Stop(); others.Clear(); keys.Clear(); }
-
-    void OnMsg(JsonNode m)
+    void PickRegion()
     {
-        try { BeginInvoke(new Action(() => Handle(m))); } catch { }
+        var opts = RoomMaps.Themes.Select(t => new PetOpt(Array.IndexOf(RoomMaps.Themes, t), Api.Cap(t.Id) + (t.Id == region ? "   (here)" : ""))).ToList();
+        var pick = Dlg.Pick(App, "Region room", "Pick a room. Friends in the same region room can see you.", opts, o => o.Text); if (pick == null) return;
+        var id = RoomMaps.Themes[pick.Id].Id; if (id == region) return; App.GS.RoomRegion = id; App.Save(); SetRegion(id); px = 20 * TS; py = 13 * TS; myTrail.Clear(); UpdateButtons(); Join(); cv.Focus();
     }
+    void PickPet()
+    {
+        var gs = App.GS; var opts = new List<PetOpt> { new(0, "No pet") }; opts.AddRange(gs.Party.Concat(gs.Box).Select(m => m.Id).Distinct().Take(40).Select(id => new PetOpt(id, Api.Cap(PetName(id)))));
+        var pick = Dlg.Pick(App, "Pet", "A Pokemon that follows you around the room:", opts, o => o.Text); if (pick == null) return;
+        gs.RoomPet = pick.Id; App.Save(); UpdateButtons(); RoomLink.Send(new { t = "pet", pet = pick.Id }); cv.Focus();
+    }
+
+    void OnMsg(JsonNode m) { try { BeginInvoke(new Action(() => Handle(m))); } catch { } }
     void Handle(JsonNode m)
     {
         var t = m?["t"]?.ToString(); if (t == null || !Visible) return;
         switch (t)
         {
-            case "room": me = m["you"].GetValue<int>(); others.Clear(); foreach (var p in m["players"].AsArray()) AddOther(p); status = $"In the room ({others.Count + 1} here)"; break;
-            case "join": AddOther(m["p"]); AddChat("", $"{m["p"]["name"]} came in."); break;
-            case "bye": { int id = m["pid"].GetValue<int>(); if (others.Remove(id, out var gone)) AddChat("", $"{gone.Name} left."); break; }
+            case "room": me = m["you"].GetValue<int>(); others.Clear(); foreach (var p in m["players"].AsArray()) AddOther(p); status = $"In the {Api.Cap(region)} room ({others.Count + 1} here)"; break;
+            case "join": AddOther(m["p"]); if (!IsBlocked(m["p"]["pid"].GetValue<int>())) AddChat("", $"{m["p"]["name"]} came in."); break;
+            case "bye": { int id = m["pid"].GetValue<int>(); if (others.Remove(id, out var gone) && !IsBlocked(id)) AddChat("", $"{gone.Name} left."); break; }
             case "p":
                 if (others.TryGetValue(m["pid"].GetValue<int>(), out var o)) { o.TX = m["x"].GetValue<float>() * TS; o.TY = m["y"].GetValue<float>() * TS; o.Dir = m["dir"].GetValue<int>(); o.Run = m["run"].GetValue<int>() == 1; o.LastMove = Environment.TickCount64; }
                 break;
+            case "pet": if (others.TryGetValue(m["pid"].GetValue<int>(), out var po)) po.Pet = m["pet"].GetValue<int>(); break;
             case "say":
-                { int id = m["pid"].GetValue<int>(); string txt = m["text"].ToString(); string nm = m["name"].ToString(); AddChat(nm, txt); if (id == me) { sayMe = txt; sayMeAt = Environment.TickCount64; } else if (others.TryGetValue(id, out var s)) { s.Say = txt; s.SayAt = Environment.TickCount64; } break; }
+                { int id = m["pid"].GetValue<int>(); string txt = m["text"].ToString(), nm = m["name"].ToString(); if (id != me && IsMuted(id)) break; if (chatOff && id != me) break; AddChat(nm, txt); if (id == me) { sayMe = txt; sayMeAt = Environment.TickCount64; } else if (others.TryGetValue(id, out var s)) { s.Say = txt; s.SayAt = Environment.TickCount64; } break; }
+            case "emote": { int id = m["pid"].GetValue<int>(), e = m["e"].GetValue<int>(); if (id != me && IsMuted(id)) break; if (id == me) { myEmote = e; myEmoteAt = Environment.TickCount64; } else if (others.TryGetValue(id, out var eo)) { eo.Emote = e; eo.EmoteAt = Environment.TickCount64; } break; }
             case "notice": AddChat("", m["text"].ToString()); break;
-            case "emote": { int id = m["pid"].GetValue<int>(), e = m["e"].GetValue<int>(); if (id == me) { myEmote = e; myEmoteAt = Environment.TickCount64; } else if (others.TryGetValue(id, out var eo)) { eo.Emote = e; eo.EmoteAt = Environment.TickCount64; } break; }
             case "error": status = m["error"]?.ToString() ?? "Error"; App.Toast(status, true); break;
             case "closed": status = "Disconnected"; break;
-            case "msg": _ = Incoming(m["from"].GetValue<int>(), m["name"].ToString(), m["k"].ToString(), m["data"]); break;
+            case "msg": { int from = m["from"].GetValue<int>(); if (IsBlocked(from)) break; _ = Incoming(from, m["name"].ToString(), m["k"].ToString(), m["data"]); break; }
         }
     }
-    string sayMe; long sayMeAt;
-    void AddOther(JsonNode p) { int id = p["pid"].GetValue<int>(); if (id == me) return; others[id] = new RP { Pid = id, Name = p["name"].ToString(), X = p["x"].GetValue<float>() * TS, Y = p["y"].GetValue<float>() * TS, TX = p["x"].GetValue<float>() * TS, TY = p["y"].GetValue<float>() * TS, Dir = p["dir"].GetValue<int>(), Sex = p["sex"]?.ToString() ?? "male", Outfit = p["outfit"]?.ToString() ?? "rookie" }; }
+    void AddOther(JsonNode p) { int id = p["pid"].GetValue<int>(); if (id == me) return; float x = p["x"].GetValue<float>() * TS, y = p["y"].GetValue<float>() * TS; others[id] = new RP { Pid = id, Name = p["name"].ToString(), X = x, Y = y, TX = x, TY = y, Dir = p["dir"].GetValue<int>(), Sex = p["sex"]?.ToString() ?? "male", Outfit = p["outfit"]?.ToString() ?? "rookie", Pet = p["pet"]?.GetValue<int>() ?? 0 }; }
     void AddChat(string name, string text) { chat.Add((name, text, Environment.TickCount64)); if (chat.Count > 60) chat.RemoveAt(0); }
 
     // ---------- walking ----------
     void Tick()
     {
-        if (!Visible) return;
+        if (!Visible) return; tickN++;
         bool l = keys.Contains(Keys.Left) || keys.Contains(Keys.A), r = keys.Contains(Keys.Right) || keys.Contains(Keys.D), u = keys.Contains(Keys.Up) || keys.Contains(Keys.W), d = keys.Contains(Keys.Down) || keys.Contains(Keys.S);
         run = keys.Contains(Keys.ShiftKey) || keys.Contains(Keys.Shift); float sp = run ? 5f : 2.6f; float dx = (r ? 1 : 0) - (l ? 1 : 0), dy = (d ? 1 : 0) - (u ? 1 : 0);
         moved = false;
@@ -162,10 +238,24 @@ public class OverworldPage : Page
             if (!Blocked(px + dx * sp, py)) { px += dx * sp; moved = true; } if (!Blocked(px, py + dy * sp)) { py += dy * sp; moved = true; }
             dir = Math.Abs(dy) >= Math.Abs(dx) && dy != 0 ? (dy < 0 ? 0 : 1) : (dx < 0 ? 2 : 3);
         }
+        if (moved) { myTrail.Add(new PointF(px, py)); if (myTrail.Count > 80) myTrail.RemoveAt(0); }
         long now = Environment.TickCount64;
         if ((moved || now - lastSend > 2500) && now - lastSend > 90 && RoomLink.Connected) { lastSend = now; RoomLink.Send(new { t = "pos", x = px / TS, y = py / TS, dir, run = run && moved ? 1 : 0 }); }
-        foreach (var o in others.Values) { o.X += (o.TX - o.X) * .35f; o.Y += (o.TY - o.Y) * .35f; o.Moving = now - o.LastMove < 250 && (Math.Abs(o.TX - o.X) > .5f || Math.Abs(o.TY - o.Y) > .5f || now - o.LastMove < 120); }
+        foreach (var o in others.Values)
+        {
+            float ox = o.X, oy = o.Y; o.X += (o.TX - o.X) * .35f; o.Y += (o.TY - o.Y) * .35f; o.Moving = now - o.LastMove < 250 && (Math.Abs(o.TX - o.X) > .5f || Math.Abs(o.TY - o.Y) > .5f || now - o.LastMove < 120);
+            if (Math.Abs(o.X - ox) + Math.Abs(o.Y - oy) > .3f) { o.Trail.Add(new PointF(o.X, o.Y)); if (o.Trail.Count > 80) o.Trail.RemoveAt(0); }
+        }
+        if (tickN % 15 == 0) CheckPads(now);
         cv.Invalidate();
+    }
+    /// <summary>Two trainers on the two red pads = a battle. The one with the lower id sends the challenge.</summary>
+    void CheckPads(long now)
+    {
+        int mine = PadAt(px, py); if (mine < 0 || me < 0) return;
+        var foe = others.Values.FirstOrDefault(o => PadAt(o.X, o.Y) == 1 - mine && !IsBlocked(o.Pid)); if (foe == null || me > foe.Pid) return;
+        if (padCooldown.TryGetValue(foe.Pid, out var at) && now - at < 30000) return; padCooldown[foe.Pid] = now;
+        AddChat("", $"You and {foe.Name} are on the pads. Challenge sent!"); RoomLink.Send(new { t = "to", to = foe.Pid, k = "challenge", data = new { } });
     }
 
     // ---------- drawing ----------
@@ -177,33 +267,62 @@ public class OverworldPage : Page
         var sh = SheetFor(outfit); if (sh != null) g.DrawImage(sh, dest, set * 96 + col * 32, d * 32, 32, 32, GraphicsUnit.Pixel);
         else { using var br = new SolidBrush(T.Accent); g.FillEllipse(br, dest); }
     }
+    void Pet(Graphics g, int id, List<PointF> trail, float ownerX, float ownerY, float camX, float camY, long phase)
+    {
+        if (id <= 0) return; if (!petImg.TryGetValue(id, out var img)) { LoadPet(id); return; }
+        var p = trail.Count > 14 ? trail[trail.Count - 14] : new PointF(ownerX - 26, ownerY + 4); if (trail.Count <= 14 && trail.Count > 0) p = new PointF(trail[0].X - 4, trail[0].Y + 2);
+        float hop = (float)Math.Abs(Math.Sin(phase / 180.0)) * (trail.Count > 0 && (ownerX != p.X || ownerY != p.Y) ? 5 : 1);
+        g.DrawImage(img, (int)(p.X - camX - 20), (int)(p.Y - camY - 38 - hop), 40, 40);
+    }
+    async void LoadPet(int id) { if (!petLoading.Add(id)) return; try { var im = await Api.Sprite(id); if (im != null) petImg[id] = im; } catch { } }
     void Draw(object s, PaintEventArgs e)
     {
-        var g = e.Graphics; g.Clear(Color.FromArgb(40, 96, 60)); g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor; g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+        var g = e.Graphics; g.Clear(theme.G1); g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor; g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
         float camX = Math.Clamp(px - cv.Width / 2f, 0, Math.Max(0, WW * TS - cv.Width)), camY = Math.Clamp(py - cv.Height / 2f, 0, Math.Max(0, WH * TS - cv.Height));
         int x0 = Math.Max(0, (int)(camX / TS)), y0 = Math.Max(0, (int)(camY / TS)), x1 = Math.Min(WW - 1, (int)((camX + cv.Width) / TS)), y1 = Math.Min(WH - 1, (int)((camY + cv.Height) / TS));
-        for (int x = x0; x <= x1; x++) for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++) for (int y = y0; y <= y1; y++) DrawTile(g, x, y, (int)(x * TS - camX), (int)(y * TS - camY));
+        // the two battle pads on the plaza
+        var occupied = new bool[2]; occupied[0] = false; for (int i = 0; i < 2; i++) occupied[i] = PadAt(px, py) == i || others.Values.Any(o => PadAt(o.X, o.Y) == i && !IsBlocked(o.Pid));
+        for (int i = 0; i < 2; i++) { var (bx, by) = Pads[i]; var r = new Rectangle((int)(bx * TS - camX), (int)(by * TS - camY), TS * 2, TS * 2); using var fill = new SolidBrush(occupied[i] ? Color.FromArgb(120, 255, 80, 80) : Color.FromArgb(50, 255, 80, 80)); g.FillEllipse(fill, r); using var pen = new Pen(Color.FromArgb(220, 255, 70, 70), 3); g.DrawEllipse(pen, r); g.DrawLine(pen, r.X + 2, r.Y + r.Height / 2, r.Right - 2, r.Y + r.Height / 2); }
+        // people and pets, back to front
+        long ph = Environment.TickCount64; var all = new List<(float y, Action a)>();
+        all.Add((py, () => { Sprite(g, px, py, dir, moved, run && moved, sex, App.GS?.Outfit ?? "rookie", camX, camY); Label(g, App.GS?.Online?.Name ?? "You", px - camX, py - camY - TS * Scale + 6, sayMe, sayMeAt, true); EmoteBubble(g, px - camX, py - camY - TS * Scale - 10, myEmote, myEmoteAt); }));
+        if ((App.GS?.RoomPet ?? 0) > 0) { var pp = myTrail.Count > 14 ? myTrail[myTrail.Count - 14] : new PointF(px - 26, py + 4); all.Add((pp.Y - 1, () => Pet(g, App.GS.RoomPet, myTrail, px, py, camX, camY, ph))); }
+        foreach (var o in others.Values)
         {
-            var r = new Rectangle((int)(x * TS - camX), (int)(y * TS - camY), TS, TS); byte t = map[x, y];
-            Color c = t switch { 1 => Color.FromArgb(196, 170, 118), 2 => Color.FromArgb(40, 96, 60), 3 => Color.FromArgb(52, 112, 190), 4 => ((x + y) % 2 == 0 ? Color.FromArgb(150, 154, 170) : Color.FromArgb(138, 142, 158)), _ => ((x + y) % 2 == 0 ? Color.FromArgb(78, 160, 84) : Color.FromArgb(72, 152, 78)) };
-            using (var br = new SolidBrush(c)) g.FillRectangle(br, r);
-            if (t == 2) { using var tr = new SolidBrush(Color.FromArgb(120, 76, 40)); g.FillRectangle(tr, r.X + 13, r.Y + 20, 6, 12); using var lf = new SolidBrush(Color.FromArgb(28, 120, 56)); g.FillEllipse(lf, r.X + 2, r.Y + 2, 28, 26); }
-            else if (t == 3) { using var wv = new Pen(Color.FromArgb(120, 190, 240)); g.DrawLine(wv, r.X + 6, r.Y + 12, r.X + 14, r.Y + 12); g.DrawLine(wv, r.X + 16, r.Y + 22, r.X + 26, r.Y + 22); }
-            else if (t == 5) { using var fl = new SolidBrush((x * 7 + y) % 3 == 0 ? Color.FromArgb(255, 220, 90) : Color.FromArgb(250, 120, 160)); g.FillEllipse(fl, r.X + 12, r.Y + 12, 7, 7); }
+            if (IsBlocked(o.Pid)) continue; var oo = o; bool muted = IsMuted(o.Pid);
+            all.Add((o.Y, () => { Sprite(g, oo.X, oo.Y, oo.Dir, oo.Moving, oo.Run && oo.Moving, oo.Sex, oo.Outfit, camX, camY); Label(g, oo.Name, oo.X - camX, oo.Y - camY - TS * Scale + 6, muted ? null : oo.Say, oo.SayAt, false); if (!muted) EmoteBubble(g, oo.X - camX, oo.Y - camY - TS * Scale - 10, oo.Emote, oo.EmoteAt); }));
+            if (o.Pet > 0) { var pp = o.Trail.Count > 14 ? o.Trail[o.Trail.Count - 14] : new PointF(o.X - 26, o.Y + 4); all.Add((pp.Y - 1, () => Pet(g, oo.Pet, oo.Trail, oo.X, oo.Y, camX, camY, ph))); }
         }
-        // two battle pads on the stone plaza
-        foreach (var (bx, by) in new[] { (18, 11), (22, 14) }) { var r = new Rectangle((int)(bx * TS - camX), (int)(by * TS - camY), TS * 2, TS * 2); using var pen = new Pen(Color.FromArgb(200, 255, 80, 80), 3); g.DrawEllipse(pen, r); g.DrawLine(pen, r.X, r.Y + r.Height / 2, r.Right, r.Y + r.Height / 2); }
-        // people, back to front
-        var all = new List<(float y, Action a)>();
-        all.Add((py, () => { Sprite(g, px, py, dir, moved, run && moved, sex, App.GS?.Outfit ?? "rookie", camX, camY); EmoteBubble(g, px - camX, py - camY - TS * Scale - 10, myEmote, myEmoteAt); Label(g, App.GS?.Online?.Name ?? "You", px - camX, py - camY - TS * Scale + 6, sayMe, sayMeAt, true); }));
-        foreach (var o in others.Values) { var oo = o; all.Add((o.Y, () => { Sprite(g, oo.X, oo.Y, oo.Dir, oo.Moving, oo.Run && oo.Moving, oo.Sex, oo.Outfit, camX, camY); EmoteBubble(g, oo.X - camX, oo.Y - camY - TS * Scale - 10, oo.Emote, oo.EmoteAt); Label(g, oo.Name, oo.X - camX, oo.Y - camY - TS * Scale + 6, oo.Say, oo.SayAt, false); })); }
         foreach (var (_, a) in all.OrderBy(v => v.y)) a();
         // chat log and status
         long now = Environment.TickCount64; int ly = cv.Height - 12;
         foreach (var c in Enumerable.Reverse(chat.Where(c => now - c.at < 25000).TakeLast(7).ToList()))
         { string line = c.name == "" ? c.text : c.name + ": " + c.text; var sz = g.MeasureString(line, T.Small); ly -= (int)sz.Height + 2; using var bg = new SolidBrush(Color.FromArgb(150, 10, 16, 30)); g.FillRectangle(bg, 8, ly, sz.Width + 8, sz.Height); using var tx = new SolidBrush(c.name == "" ? T.Accent : Color.White); g.DrawString(line, T.Small, tx, 12, ly); }
-        using (var bg = new SolidBrush(Color.FromArgb(170, 10, 16, 30))) g.FillRectangle(bg, 8, 8, 260, 24);
+        using (var bg = new SolidBrush(Color.FromArgb(170, 10, 16, 30))) g.FillRectangle(bg, 8, 8, 280, 24);
         using (var tx = new SolidBrush(Color.White)) g.DrawString(status, T.Small, tx, 14, 12);
+    }
+    void DrawTile(Graphics g, int x, int y, int sx, int sy)
+    {
+        var r = new Rectangle(sx, sy, TS, TS); byte t = map[x, y]; var th = theme; bool alt = (x + y) % 2 == 0;
+        Color c = t switch { 1 => th.Path, 4 => alt ? th.Stone1 : th.Stone2, 3 => th.Water, 6 => th.Wall, 7 => th.G2, _ => alt ? th.G1 : th.G2 };
+        if (t == 2) c = alt ? th.G1 : th.G2;
+        using (var br = new SolidBrush(c)) g.FillRectangle(br, r);
+        switch (t)
+        {
+            case 2:
+                if (th.TreeKind == "pine") { using var tr = new SolidBrush(th.Trunk); g.FillRectangle(tr, sx + 14, sy + 22, 4, 9); using var lf = new SolidBrush(th.Tree); g.FillPolygon(lf, new[] { new Point(sx + 16, sy + 1), new Point(sx + 28, sy + 24), new Point(sx + 4, sy + 24) }); using var snow = new SolidBrush(Color.FromArgb(230, 240, 255)); g.FillPolygon(snow, new[] { new Point(sx + 16, sy + 1), new Point(sx + 21, sy + 11), new Point(sx + 11, sy + 11) }); }
+                else if (th.TreeKind == "palm") { using var tr = new SolidBrush(th.Trunk); g.FillRectangle(tr, sx + 14, sy + 12, 4, 19); using var lf = new SolidBrush(th.Tree); g.FillEllipse(lf, sx + 2, sy + 2, 14, 8); g.FillEllipse(lf, sx + 16, sy + 2, 14, 8); g.FillEllipse(lf, sx + 9, sy - 2, 14, 9); }
+                else if (th.TreeKind == "cactus") { using var lf = new SolidBrush(th.Tree); g.FillRectangle(lf, sx + 12, sy + 4, 8, 26); g.FillRectangle(lf, sx + 5, sy + 12, 7, 5); g.FillRectangle(lf, sx + 5, sy + 8, 4, 9); g.FillRectangle(lf, sx + 20, sy + 15, 7, 5); g.FillRectangle(lf, sx + 23, sy + 10, 4, 10); }
+                else { using var tr = new SolidBrush(th.Trunk); g.FillRectangle(tr, sx + 13, sy + 20, 6, 12); using var lf = new SolidBrush(th.Tree); g.FillEllipse(lf, sx + 2, sy + 2, 28, 26); }
+                break;
+            case 3: using (var wv = new Pen(Color.FromArgb(150, 255, 255, 255))) { g.DrawLine(wv, sx + 6, sy + 12, sx + 14, sy + 12); g.DrawLine(wv, sx + 16, sy + 22, sx + 26, sy + 22); } break;
+            case 5: using (var fl = new SolidBrush((x * 7 + y) % 3 == 0 ? th.Deco1 : th.Deco2)) g.FillEllipse(fl, sx + 12, sy + 12, 7, 7); break;
+            case 6:
+                { bool roof = y == 0 || map[x, y - 1] != 6; using var wl = new Pen(Color.FromArgb(90, 0, 0, 0)); g.DrawRectangle(wl, sx, sy, TS - 1, TS - 1);
+                  if (roof) { using var rf = new SolidBrush(th.Roof); g.FillRectangle(rf, sx, sy, TS, 14); } else if ((x + y) % 2 == 0) { using var win = new SolidBrush(Color.FromArgb(150, 180, 210, 240)); g.FillRectangle(win, sx + 9, sy + 8, 14, 12); } break; }
+            case 7: using (var rk = new SolidBrush(Color.FromArgb(130, 124, 118))) g.FillEllipse(rk, sx + 3, sy + 8, 26, 20); using (var hl = new SolidBrush(Color.FromArgb(170, 164, 158))) g.FillEllipse(hl, sx + 8, sy + 11, 10, 7); break;
+        }
     }
     void Label(Graphics g, string name, float x, float y, string say, long sayAt, bool self)
     {
@@ -214,24 +333,28 @@ public class OverworldPage : Page
     }
 
     // ---------- outfits (the cap and jacket take the colours of the outfit you picked on the Trainer page) ----------
-    Bitmap SheetFor(string outfit)
+    public static Bitmap Recolor(Bitmap sheet, OutfitDef def)
     {
-        if (sheet == null) return null; outfit = string.IsNullOrEmpty(outfit) ? "rookie" : outfit;
-        if (outfit == "rookie") return sheet;
-        if (sheets.TryGetValue(outfit, out var have)) return have;
-        var def = TrainerData.Outfits.FirstOrDefault(o => o.Id == outfit); if (def == null) return sheets[outfit] = sheet;
         var bm = new Bitmap(sheet.Width, sheet.Height);
         for (int x = 0; x < sheet.Width; x++) for (int y = 0; y < sheet.Height; y++)
         {
             var c = sheet.GetPixel(x, y); if (c.A == 0) continue;
             float hue = c.GetHue(), sat = c.GetSaturation(), lum = c.GetBrightness(); Color? tint = null;
             if ((hue < 20 || hue > 340) && sat > 0.4f && lum > 0.2f && lum < 0.75f) tint = def.Hat;
-            else if (hue > 200 && hue < 255 && sat > 0.3f && lum > 0.15f) tint = def.Shirt;
+            else if (((hue > 200 && hue < 255) || (hue >= 290 && hue <= 340)) && sat > 0.28f && lum > 0.15f) tint = def.Shirt;
             if (tint == null) { bm.SetPixel(x, y, c); continue; }
             float f = Math.Clamp(lum / 0.42f, 0.35f, 1.45f); var tc = tint.Value;
             bm.SetPixel(x, y, Color.FromArgb(c.A, (int)Math.Clamp(tc.R * f, 0, 255), (int)Math.Clamp(tc.G * f, 0, 255), (int)Math.Clamp(tc.B * f, 0, 255)));
         }
-        return sheets[outfit] = bm;
+        return bm;
+    }
+    Bitmap SheetFor(string outfit)
+    {
+        if (sheet == null) return null; outfit = string.IsNullOrEmpty(outfit) ? "rookie" : outfit;
+        if (outfit == "rookie") return sheet;
+        if (sheets.TryGetValue(outfit, out var have)) return have;
+        var def = TrainerData.Outfits.FirstOrDefault(o => o.Id == outfit); if (def == null) return sheets[outfit] = sheet;
+        return sheets[outfit] = Recolor(sheet, def);
     }
 
     // ---------- emotes ----------
@@ -255,17 +378,29 @@ public class OverworldPage : Page
             default: g.DrawString("Zz", T.F(10f, FontStyle.Bold), ink, x - 10, y - 8); break;
         }
     }
+
     // ---------- clicking a trainer ----------
     void Click(Point p)
     {
         float camX = Math.Clamp(px - cv.Width / 2f, 0, Math.Max(0, WW * TS - cv.Width)), camY = Math.Clamp(py - cv.Height / 2f, 0, Math.Max(0, WH * TS - cv.Height));
-        float wx = p.X + camX, wy = p.Y + camY; var hit = others.Values.OrderBy(o => Math.Abs(o.X - wx) + Math.Abs(o.Y - 20 - wy)).FirstOrDefault(o => Math.Abs(o.X - wx) < 26 && wy > o.Y - 52 && wy < o.Y + 8);
-        if (hit == null) return;
+        float wx = p.X + camX, wy = p.Y + camY; var hit = others.Values.Where(o => !IsBlocked(o.Pid)).OrderBy(o => Math.Abs(o.X - wx) + Math.Abs(o.Y - 20 - wy)).FirstOrDefault(o => Math.Abs(o.X - wx) < 26 && wy > o.Y - 52 && wy < o.Y + 8);
+        if (hit == null) return; var gs = App.GS;
         var menu = new ContextMenuStrip { BackColor = T.Card2, ForeColor = T.Text };
         menu.Items.Add(new ToolStripLabel(hit.Name + (Math.Abs(hit.X - px) + Math.Abs(hit.Y - py) > 260 ? "  (far away)" : "")) { ForeColor = T.Accent });
         menu.Items.Add("Challenge to a friendly battle", null, (_, _) => { RoomLink.Send(new { t = "to", to = hit.Pid, k = "challenge", data = new { } }); App.Toast($"Challenge sent to {hit.Name}."); });
         menu.Items.Add("Offer a trade", null, async (_, _) => await StartTrade(hit));
+        menu.Items.Add(new ToolStripSeparator());
+        bool muted = gs.RoomMuted.Contains(hit.Pid);
+        menu.Items.Add(muted ? "Unmute chat" : "Mute chat", null, (_, _) => { if (muted) gs.RoomMuted.Remove(hit.Pid); else gs.RoomMuted.Add(hit.Pid); App.Save(); App.Toast(muted ? $"{hit.Name} is unmuted." : $"{hit.Name} is muted."); });
+        menu.Items.Add("Block (hide, no requests)", null, (_, _) => { if (!gs.RoomBlocked.Contains(hit.Pid)) gs.RoomBlocked.Add(hit.Pid); App.Save(); App.Toast($"{hit.Name} is blocked. Manage blocks with the Chat button."); });
         menu.Show(cv, p);
+    }
+    void ChatMenu()
+    {
+        var gs = App.GS; var menu = new ContextMenuStrip { BackColor = T.Card2, ForeColor = T.Text };
+        menu.Items.Add(chatOff ? "Turn chat on" : "Turn chat off (hide all chat and emotes)", null, (_, _) => { chatOff = !chatOff; bChat.Text = "Chat: " + (chatOff ? "off" : "on"); cv.Focus(); });
+        menu.Items.Add($"Clear mutes ({gs.RoomMuted.Count}) and blocks ({gs.RoomBlocked.Count})", null, (_, _) => { gs.RoomMuted.Clear(); gs.RoomBlocked.Clear(); App.Save(); App.Toast("Mutes and blocks cleared."); cv.Focus(); });
+        menu.Show(bChat, new Point(0, bChat.Height));
     }
 
     OnlinePage Online => App.Pages_Online();
@@ -308,7 +443,7 @@ public class OverworldPage : Page
                     {
                         if (!pendingOffer.TryGetValue(from, out var mon)) return; string want = data?["sp"]?.ToString();
                         if (!Dlg.Yes(App, "Confirm trade", $"{name} gives you {Api.Cap(want ?? "?")} Lv{data?["l"]} for your {mon.Display} Lv{mon.Level}. Trade?")) { pendingOffer.Remove(from); RoomLink.Send(new { t = "to", to = from, k = "trade_no", data = new { } }); return; }
-                        var r = await Api.Server("trade_create", new { mon = Api.ToServerMon(mon), want }, gs); Online.Remove(mon); gs.Party.Remove(mon); App.Save(); int tid = r["id"].GetValue<int>(); myOffers[from] = tid; pendingOffer.Remove(from);
+                        var r = await Api.Server("trade_create", new { mon = Api.ToServerMon(mon), want }, gs); Online.Remove(mon); App.Save(); int tid = r["id"].GetValue<int>(); myOffers[from] = tid; pendingOffer.Remove(from);
                         RoomLink.Send(new { t = "to", to = from, k = "trade_id", data = new { id = tid } }); break;
                     }
                 case "trade_id":

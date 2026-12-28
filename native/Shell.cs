@@ -82,6 +82,34 @@ static class Program
                 if (rs != null) { using var bm = new Bitmap(rs); okSheet = bm.Width == 384 && bm.Height == 128; for (int x = 0; x < bm.Width; x += 2) for (int y = 0; y < bm.Height; y += 2) if (bm.GetPixel(x, y).A > 0) opaque++; }
                 sb.AppendLine($"ROOM sheet={okSheet} opaquePixels={opaque} available={RoomLink.Available}" + (okSheet && opaque > 500 ? "" : " FAILED"));
             }
+            {
+                bool mapsOk = true; var mp = new List<string>();
+                foreach (var th in RoomMaps.Themes)
+                {
+                    var tiles = RoomMaps.Build(th.Id); int W = RoomMaps.W, H = RoomMaps.H; bool Walk(int x, int y) => x >= 0 && y >= 0 && x < W && y < H && tiles[x, y] is 0 or 1 or 4 or 5;
+                    int walkable = 0; for (int x = 0; x < W; x++) for (int y = 0; y < H; y++) if (Walk(x, y)) walkable++;
+                    var seen = new HashSet<(int, int)>(); var qq = new Queue<(int, int)>(); qq.Enqueue((20, 13)); seen.Add((20, 13));
+                    while (qq.Count > 0) { var (x, y) = qq.Dequeue(); foreach (var (dx, dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) }) { int nx = x + dx, ny = y + dy; if (Walk(nx, ny) && seen.Add((nx, ny))) qq.Enqueue((nx, ny)); } }
+                    bool padsOk = tiles[18, 11] == 4 && tiles[19, 12] is 1 or 4 && tiles[22, 14] == 4 && tiles[23, 15] == 4;
+                    bool good = Walk(20, 13) && walkable > 400 && seen.Count >= walkable * 0.9 && padsOk; if (!good) mapsOk = false; mp.Add($"{th.Id}:{seen.Count}/{walkable}{(good ? "" : "!")}");
+                }
+                int outOk = 0, outBad = 0; var names = new List<string>();
+                using var rs2 = typeof(OverworldPage).Assembly.GetManifestResourceStream("overworld.png"); using var sh2 = new Bitmap(rs2);
+                var outfits = TrainerData.Outfits; using var contact = new Bitmap(outfits.Length * 70, 140); using (var cg = Graphics.FromImage(contact))
+                {
+                    cg.Clear(Color.FromArgb(60, 120, 70)); cg.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor; cg.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half; int i = 0;
+                    foreach (var o in outfits)
+                    {
+                        using var rc = o.Id == "rookie" ? (Bitmap)sh2.Clone() : OverworldPage.Recolor(sh2, o); int changed = 0;
+                        for (int x = 0; x < 96; x++) for (int y = 0; y < 128; y++) if (rc.GetPixel(x, y) != sh2.GetPixel(x, y)) changed++;
+                        if (o.Id == "rookie" || changed > 40) outOk++; else { outBad++; names.Add(o.Id); }
+                        cg.DrawImage(rc, new Rectangle(i * 70 + 3, 2, 64, 64), 0, 32, 32, 32, GraphicsUnit.Pixel); cg.DrawImage(rc, new Rectangle(i * 70 + 3, 70, 64, 64), 192, 32, 32, 32, GraphicsUnit.Pixel); i++;
+                    }
+                }
+                contact.Save(Path.Combine(Path.GetTempPath(), "pkm-outfits.png"));
+                sb.AppendLine($"ROOMMAPS {string.Join(" ", mp)}" + (mapsOk ? "" : " FAILED"));
+                sb.AppendLine($"ROOMOUTFITS ok={outOk} bad={outBad} {string.Join(",", names)}" + (outBad == 0 ? "" : " FAILED"));
+            }
             // evolution + learnset lookups
             var c = await Api.Build(4, 16); var ev = await Api.NextEvolutions(c); sb.AppendLine("evo: " + string.Join(";", ev.Select(x => x.Species + "@" + x.MinLevel)));
             var l = await Api.LearnedAt(c, 17); sb.AppendLine("learn@17: " + string.Join(",", l));
