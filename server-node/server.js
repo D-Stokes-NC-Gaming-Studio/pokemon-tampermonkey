@@ -13,7 +13,9 @@ const admin = require('./admin');
 const env = process.env;
 const cfg = {
   port: +env.PORT || 3000,
-  db: { host: env.DB_HOST || 'localhost', database: env.DB_NAME, user: env.DB_USER, password: env.DB_PASS, waitForConnections: true, connectionLimit: 8, charset: 'utf8mb4' },
+  db: { host: env.DB_HOST || 'localhost', port: +env.DB_PORT || 3306, database: env.DB_NAME, user: env.DB_USER, password: env.DB_PASS, waitForConnections: true, connectionLimit: 8, charset: 'utf8mb4', connectTimeout: 8000,
+    // DB_SSL=1: TLS to MySQL (needed by MySQL 8 caching_sha2_password over the network). DB_SSL=strict also checks the certificate.
+    ...(env.DB_SSL ? { ssl: { rejectUnauthorized: env.DB_SSL === 'strict' } } : {}) },
   fallback: env.PHP_FALLBACK_URL || 'https://dstokesncstudio.com/poke/api/index.php',
   ratePerMinute: +env.RATE_PER_MINUTE || 90,
   expireDays: +env.EXPIRE_DAYS || 30,
@@ -111,7 +113,7 @@ const regHits = new Map();
 const CHAT_MSGS = 12;
 // ---------- the actions this app knows ----------
 const actions = {
-  async hello() { return { name: 'Pokemon Battle server (Node)', version: 4, time: now(), node: true }; },
+  async hello() { return { name: 'Pokemon Battle server (Node)', version: 4, time: now(), node: true, db: await dbState() }; },
 
   async me(inp, me) { return { pid: Number(me.id), name: me.name, friendCode: await friendCode(Number(me.id)) }; },
 
@@ -322,6 +324,25 @@ Object.assign(actions, require('./extras')({ q, one, count, ApiError, slug, clea
 // Actions that need a signed-in player. 'hello' does not.
 const open = new Set(['hello', 'register', 'replay_get']);
 
+// ---------- database health (shown by ?a=hello; checked at most every 30 s) ----------
+let dbSeen = { at: 0, v: 'unknown' };
+async function dbState() {
+  if (Date.now() - dbSeen.at < 30e3) return dbSeen.v;
+  let v = 'ok'; try { await q('SELECT 1'); } catch (e) { v = 'down: ' + (e.code || 'error') + (/caching_sha2|RSA public key/.test(e.message || '') ? ' (set DB_SSL=1)' : ''); }
+  dbSeen = { at: Date.now(), v }; return v;
+}
+
+// The battle room signs players in over the WebSocket. If this app cannot reach the database, ask the PHP server who they are.
+async function authRoom(m) {
+  try { return await auth(m); }
+  catch (e) {
+    if (e instanceof ApiError) throw e;
+    const f = await forward('me', { pid: m.pid, sec: m.sec });
+    if (f.out && f.out.ok && Number(f.out.pid) === (parseInt(m.pid, 10) || 0)) return { id: Number(f.out.pid), name: String(f.out.name || 'Trainer') };
+    throw new ApiError(f.out && f.out.error ? String(f.out.error) : 'Sign in first.', 401);
+  }
+}
+
 // ---------- forward anything else to the PHP server ----------
 async function forward(a, body) {
   const url = cfg.fallback + (cfg.fallback.includes('?') ? '&' : '?') + 'a=' + encodeURIComponent(a);
@@ -360,7 +381,7 @@ app.all(['/', '/index.php', '/poke/api', '/poke/api/', '/poke/api/index.php'], h
 app.use((err, req, res, next) => res.status(err.status === 413 ? 413 : 400).json({ ok: false, error: err.status === 413 ? 'Request too large.' : 'Bad JSON.' }));
 
 if (require.main === module) {
-  const server = http.createServer(app); push.attach(server, { auth, one, blocked: blockedText });
+  const server = http.createServer(app); push.attach(server, { auth: authRoom, one, blocked: blockedText });
   server.listen(cfg.port, () => console.log('Pokemon Battle server on port ' + cfg.port));
 }
 module.exports = { serverLog, app, actions, slug, badgesOut, ym, guildMod };

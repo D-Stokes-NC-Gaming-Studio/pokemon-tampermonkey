@@ -439,7 +439,7 @@ public class SettingsPage : Page
         Row("Open save folder", () => Process.Start("explorer.exe", Api.DataDir));
         Row("Clear picture and data cache", () => { try { Directory.Delete(Path.Combine(Api.DataDir, "cache"), true); Directory.Delete(Path.Combine(Api.DataDir, "img"), true); } catch { } App.Toast("Cache cleared. It downloads again when needed."); });
         Row("Heal everything (free, cheat)", () => { foreach (var p in App.GS.Party) { p.CurHp = p.MaxHp; p.Status = ""; foreach (var m in p.Moves) m.Pp = m.MaxPp; } App.Save(); App.Toast("Healed."); });
-        var info = UI.M("Server: " + Api.ServerBase + "\nSaves: " + Api.DataDir); info.Left = 680; info.Top = 60; Controls.Add(info);
+        var info = UI.M("Server: " + Api.BaseUrl + "\nPHP backup: " + Api.ServerBase + "\nSaves: " + Api.DataDir); info.Left = 660; info.Top = 212; info.MaximumSize = new Size(560, 0); info.AutoSize = true; Controls.Add(info);
     }
 }
 

@@ -11,6 +11,20 @@ const MAX_ROOM = 40;
 const clean = (s, n) => [...String(s ?? '').replace(/[\x00-\x1F\x7F]/g, '')].slice(0, n).join('').trim();
 const send = (s, o) => { try { if (s.readyState === 1) s.send(JSON.stringify(o)); } catch { /* closed */ } };
 function lobbyAll(room, o, exceptPid) { const L = lobbies.get(room); if (!L) return; for (const p of L.values()) if (p.pid !== exceptPid) send(p.s, o); }
+// ---------- plaza mini-game: Berry rush (berries pop up on the plaza; walk over one to grab it) ----------
+const PLAZA = { x0: 16.6, x1: 24.4, y0: 9.8, y1: 16.6 }; const MAX_BERRIES = 3; const ROUND_MS = 10 * 60e3; const KINDS = ['oran', 'sitrus', 'pecha', 'rawst', 'golden'];
+function gameOf(room) { const L = lobbies.get(room); if (!L) return null; if (!L.game) L.game = { berries: new Map(), next: 1, scores: new Map(), ends: Date.now() + ROUND_MS }; return L.game; }
+function top(G) { return [...G.scores.values()].sort((a, b) => b.n - a.n).slice(0, 5).map((v) => ({ name: v.name, n: v.n })); }
+function gameTick() {
+  for (const [room, L] of lobbies) {
+    if (!L.size) continue; const G = gameOf(room); const t = Date.now();
+    if (t > G.ends) { const best = top(G)[0]; lobbyAll(room, { t: 'round', winner: best ? best.name : '', n: best ? best.n : 0 }); G.scores.clear(); G.berries.clear(); G.ends = t + ROUND_MS; lobbyAll(room, { t: 'berries', list: [], top: [], ends: G.ends }); continue; }
+    if (G.berries.size >= MAX_BERRIES || Math.random() < 0.35) continue;
+    const id = G.next++; const k = Math.random() < 0.08 ? 'golden' : KINDS[Math.floor(Math.random() * 4)];
+    const b = { id, x: +(PLAZA.x0 + Math.random() * (PLAZA.x1 - PLAZA.x0)).toFixed(2), y: +(PLAZA.y0 + Math.random() * (PLAZA.y1 - PLAZA.y0)).toFixed(2), k };
+    G.berries.set(id, b); lobbyAll(room, { t: 'berry', b });
+  }
+}
 function leaveLobby(s) { if (!s.lobby) return; const L = lobbies.get(s.lobby.room); if (L) { L.delete(s.lobby.pid); lobbyAll(s.lobby.room, { t: 'bye', pid: s.lobby.pid }); if (!L.size) lobbies.delete(s.lobby.room); } s.lobby = null; }
 
 function notify(id) {
@@ -39,8 +53,9 @@ function attach(server, { auth, one, blocked }) {
           const p = { pid: Number(me.id), name: me.name, x: +m.x || 20, y: +m.y || 13, dir: 1, run: 0, sex: m.sex === 'female' ? 'female' : 'male', outfit: /^[a-z0-9-]{1,20}$/.test(String(m.outfit || '')) ? String(m.outfit) : 'rookie', s, pet: Math.max(0, Math.min(1025, parseInt(m.pet, 10) || 0)), last: 0, said: 0, emoted: 0 };
           L.set(p.pid, p); s.lobby = { room, pid: p.pid };
           const info = (q) => ({ pid: q.pid, name: q.name, x: q.x, y: q.y, dir: q.dir, run: q.run, sex: q.sex, outfit: q.outfit, pet: q.pet });
-          send(s, { t: 'room', you: p.pid, room, players: [...L.values()].map(info) }); lobbyAll(room, { t: 'join', p: info(p) }, p.pid);
-        } catch (e) { send(s, { t: 'error', error: 'Sign in first.' }); }
+          const G = gameOf(room);
+          send(s, { t: 'room', you: p.pid, room, players: [...L.values()].map(info), berries: [...G.berries.values()], top: top(G), ends: G.ends }); lobbyAll(room, { t: 'join', p: info(p) }, p.pid);
+        } catch (e) { send(s, { t: 'error', error: e && e.http && e.message ? e.message : 'The battle room could not check your account. Try again in a minute.' }); }
         return;
       }
       if (s.lobby) {
@@ -53,7 +68,7 @@ function attach(server, { auth, one, blocked }) {
         if (m.t === 'pet') { p.pet = Math.max(0, Math.min(1025, parseInt(m.pet, 10) || 0)); lobbyAll(s.lobby.room, { t: 'pet', pid: p.pid, pet: p.pet }, p.pid); return; }
         if (m.t === 'emote') {
           const t = Date.now(); if (t - p.emoted < 700) return; p.emoted = t; const e = Math.max(0, Math.min(7, parseInt(m.e, 10) || 0));
-          lobbyAll(s.lobby.room, { t: 'emote', pid: p.pid, e }); return;
+          lobbyAll(s.lobby.room, { t: 'emote', pid: p.pid, e, pet: m.pet ? 1 : 0 }); return;
         }
         if (m.t === 'say') {
           const t = Date.now(); if (t - p.said < 1500) { send(s, { t: 'notice', text: 'Slow down a little.' }); return; }
@@ -68,22 +83,30 @@ function attach(server, { auth, one, blocked }) {
           const data = JSON.stringify(m.data ?? null); if (data.length > 600) return;
           send(target.s, { t: 'msg', from: p.pid, name: p.name, k, data: JSON.parse(data) }); return;
         }
+        if (m.t === 'grab') {
+          const G = gameOf(s.lobby.room); const b = G && G.berries.get(parseInt(m.id, 10) || 0); if (!b) return;
+          if (Math.hypot(p.x - b.x, p.y - b.y) > 1.4) return;
+          G.berries.delete(b.id); const sc = G.scores.get(p.pid) || { name: p.name, n: 0 }; sc.n += b.k === 'golden' ? 3 : 1; G.scores.set(p.pid, sc);
+          lobbyAll(s.lobby.room, { t: 'got', id: b.id, pid: p.pid, name: p.name, k: b.k, n: sc.n, top: top(G) }); return;
+        }
         if (m.t === 'leave') { leaveLobby(s); return; }
       }
       // ----- live battle push -----
       try {
         if (m.t !== 'sub') return;
         const me = await auth(m); const id = parseInt(m.id, 10) || 0;
-        const live = await one('SELECT host, guest FROM pkm_live WHERE id = ?', [id]);
-        if (!live || (Number(live.host) !== Number(me.id) && Number(live.guest) !== Number(me.id))) { s.send('{"t":"error","error":"That battle is gone."}'); return; }
+        // the push only says "look again", so when the database can't be read here the PHP API still guards the battle itself
+        let live = null, dbOk = true; try { live = await one('SELECT host, guest FROM pkm_live WHERE id = ?', [id]); } catch { dbOk = false; }
+        if (dbOk && (!live || (Number(live.host) !== Number(me.id) && Number(live.guest) !== Number(me.id)))) { s.send('{"t":"error","error":"That battle is gone."}'); return; }
         if (s.room) rooms.get(s.room)?.delete(s);
         s.room = id; if (!rooms.has(id)) rooms.set(id, new Set()); rooms.get(id).add(s); s.send('{"t":"ready"}');
       } catch { try { s.send('{"t":"error","error":"Bad request."}'); } catch { /* closed */ } }
     });
     s.on('close', () => { leaveLobby(s); if (s.room) { const set = rooms.get(s.room); set?.delete(s); if (set && !set.size) rooms.delete(s.room); } });
   });
+  const gameTimer = setInterval(gameTick, 3000);
   const timer = setInterval(() => { for (const s of wss.clients) { if (!s.alive) { s.terminate(); continue; } s.alive = false; s.ping(); } }, 25000);
-  wss.on('close', () => clearInterval(timer));
+  wss.on('close', () => { clearInterval(timer); clearInterval(gameTimer); });
   return wss;
 }
-module.exports = { attach, notify, rooms, lobbies, roomLog };
+module.exports = { attach, notify, rooms, lobbies, roomLog, gameTick };

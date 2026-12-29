@@ -35,5 +35,14 @@ server.listen(0, async () => {
   assert.ok(seen(2, 'pet') && seen(2, 'emote') && room.some(([p, o]) => o.t === 'join' && o.p.outfit === 'rookie')); assert.ok(seen(1, 'join') && seen(2, 'p') && seen(2, 'say') && seen(2, 'msg'), 'room events');
   assert.ok(!room.some(([p, o]) => p === 2 && o.t === 'say' && /badword/.test(o.text)), 'filter');
   assert.ok(push.roomLog.length >= 1 && seen(1, 'notice'));
+  assert.ok(room.some(([p, o]) => p === 2 && o.t === 'emote' && o.pet === 0), 'emote carries the pet flag');
+  // Berry rush: a berry on the plaza, grabbed by the player standing on it, too far = ignored
+  const berry = await new Promise((res, rej) => { const lob = http.createServer(); push.attach(lob, { auth: async (m) => ({ id: Number(m.pid), name: 'P' + m.pid }), one: async () => null }); lob.listen(0, () => { const pt = lob.address().port; const got = []; const w = new WebSocket('ws://127.0.0.1:' + pt + '/ws'); w.on('open', () => w.send(JSON.stringify({ t: 'room', pid: 7, sec: 'x', room: 'plaza-berry', x: 1, y: 1 }))); w.on('message', (d) => { got.push(JSON.parse(String(d))); });
+    (async () => { await new Promise((r) => setTimeout(r, 150)); const L = push.lobbies.get('plaza-berry'); L.game.berries.set(99, { id: 99, x: 20, y: 13, k: 'golden' }); w.send(JSON.stringify({ t: 'grab', id: 99 })); await new Promise((r) => setTimeout(r, 100)); const far = got.some((o) => o.t === 'got');
+      w.send(JSON.stringify({ t: 'pos', x: 20.3, y: 13.2, dir: 1 })); await new Promise((r) => setTimeout(r, 80)); w.send(JSON.stringify({ t: 'grab', id: 99 })); await new Promise((r) => setTimeout(r, 150)); for (let i = 0; i < 20; i++) push.gameTick(); await new Promise((r) => setTimeout(r, 100)); res({ got, far }); w.close(); lob.close(); })().catch(rej); }); });
+  assert.ok(berry.got.some((o) => o.t === 'room' && Array.isArray(o.berries)), 'room sends berries');
+  assert.ok(!berry.far, 'too far away');
+  assert.ok(berry.got.some((o) => o.t === 'got' && o.id === 99 && o.n === 3 && o.top[0].n === 3), 'golden berry = 3 points');
+  assert.ok(berry.got.some((o) => o.t === 'berry'), 'new berries spawn');
   console.log('node tests OK'); process.exit(0);
 });

@@ -1,4 +1,4 @@
-using System.Net.WebSockets;
+﻿using System.Net.WebSockets;
 using System.Text.Json.Nodes;
 
 namespace PokemonNative;
@@ -114,7 +114,7 @@ public class OverworldPage : Page
 {
     const int TS = 32, WW = RoomMaps.W, WH = RoomMaps.H; const float Scale = 1.5f;
     static readonly (int x, int y)[] Pads = { (18, 11), (22, 14) };
-    class RP { public int Pid; public string Name; public float X, Y, TX, TY; public int Dir = 1; public bool Run, Moving; public string Sex = "male", Outfit = "rookie"; public string Say; public long SayAt, LastMove; public int Emote = -1; public long EmoteAt; public int Pet; public List<PointF> Trail = new(); }
+    class RP { public int Pid; public string Name; public float X, Y, TX, TY; public int Dir = 1; public bool Run, Moving; public string Sex = "male", Outfit = "rookie"; public string Say; public long SayAt, LastMove; public int Emote = -1; public long EmoteAt; public int Pet; public int PetEmote = -1; public long PetEmoteAt; public List<PointF> Trail = new(); }
     record PetOpt(int Id, string Text);
     readonly Dictionary<int, RP> others = new();
     readonly List<(string name, string text, long at)> chat = new();
@@ -128,7 +128,11 @@ public class OverworldPage : Page
     string sex = "male"; int myEmote = -1; long myEmoteAt; readonly Dictionary<string, Bitmap> sheets = new(); string sayMe; long sayMeAt;
     readonly Dictionary<int, Mon> pendingOffer = new(), pendingGive = new(); readonly Dictionary<int, int> myOffers = new();
     readonly List<PointF> myTrail = new(); readonly Dictionary<int, Image> petImg = new(); readonly HashSet<int> petLoading = new();
-    readonly Dictionary<int, long> padCooldown = new(); int tickN; bool chatOff; Btn bChat, bPet, bRegion;
+    readonly Dictionary<int, long> padCooldown = new(); int tickN; bool chatOff; Btn bChat, bPet, bRegion, bSky;
+    int myPetEmote = -1; long myPetEmoteAt; string sky = "auto";
+    record Berry(int Id, float X, float Y, string K);
+    readonly Dictionary<int, Berry> berries = new(); readonly Dictionary<int, long> grabTried = new(); List<(string name, int n)> berryTop = new(); long berryEnds;
+    readonly Dictionary<int, string> rpsMine = new();
 
     class Canvas : Control
     {
@@ -147,10 +151,15 @@ public class OverworldPage : Page
         bRegion = UI.B("Region", () => PickRegion(), false, 150); bRegion.Left = 296; bRegion.Top = 4; bRegion.Height = 30; top.Controls.Add(bRegion);
         bPet = UI.B("Pet", () => PickPet(), false, 150); bPet.Left = 452; bPet.Top = 4; bPet.Height = 30; top.Controls.Add(bPet);
         bChat = UI.B("Chat: on", () => ChatMenu(), false, 100); bChat.Left = 608; bChat.Top = 4; bChat.Height = 30; top.Controls.Add(bChat);
-        var help = new Lbl("Arrows/WASD walk, Shift runs, Enter chats, keys 1-8 emotes, click a trainer. Stand on both red pads to battle.", T.Small, T.Muted) { Left = 0, Top = 38 }; top.Controls.Add(help);
+        var card = UI.B("My card", () => { using var f = new TrainerCardForm(App.GS); f.ShowDialog(App); cv.Focus(); }, false, 90); card.Left = 714; card.Top = 4; card.Height = 30; top.Controls.Add(card);
+        var games = UI.B("Mini-games", () => GamesHelp(), false, 110); games.Left = 810; games.Top = 4; games.Height = 30; top.Controls.Add(games);
+        bSky = UI.B("Sky: auto", () => { sky = sky == "auto" ? "day" : sky == "day" ? "night" : "auto"; bSky.Text = "Sky: " + sky; cv.Focus(); }, false, 100); bSky.Left = 926; bSky.Top = 4; bSky.Height = 30; top.Controls.Add(bSky);
+        var help = new Lbl("Arrows/WASD walk, Shift runs, Enter chats, 1-8 emotes, Ctrl+1-4 pet emotes, click a trainer. Both red pads = battle. Grab berries on the plaza!", T.Small, T.Muted) { Left = 0, Top = 38 }; top.Controls.Add(help);
         for (int i = 0; i < 8; i++) { int k = i; var eb = new Btn { Text = EmoteNames[i], Left = i * 64, Top = 52, Width = 60, Height = 20, Font = T.F(7.5f) }; eb.Click += (_, _) => { SendEmote(k); cv.Focus(); }; top.Controls.Add(eb); }
+        var pl = new Lbl("Pet:", T.Small, T.Muted) { Left = 520, Top = 55 }; top.Controls.Add(pl);
+        for (int i = 0; i < PetEmoteNames.Length; i++) { int k = i; var eb = new Btn { Text = PetEmoteNames[i], Left = 556 + i * 64, Top = 52, Width = 60, Height = 20, Font = T.F(7.5f) }; eb.Click += (_, _) => { SendPetEmote(k); cv.Focus(); }; top.Controls.Add(eb); }
         Controls.Add(cv); Controls.Add(box); Controls.Add(top); cv.BringToFront();
-        cv.Paint += Draw; cv.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { box.Focus(); e.Handled = true; } else if (e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D8 && !e.Control) { SendEmote(e.KeyCode - Keys.D1); e.Handled = true; } else keys.Add(e.KeyCode); e.SuppressKeyPress = true; }; cv.KeyUp += (_, e) => keys.Remove(e.KeyCode);
+        cv.Paint += Draw; cv.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { box.Focus(); e.Handled = true; } else if (e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D8 && !e.Control) { SendEmote(e.KeyCode - Keys.D1); e.Handled = true; } else if (e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D4 && e.Control) { SendPetEmote(e.KeyCode - Keys.D1); e.Handled = true; } else keys.Add(e.KeyCode); e.SuppressKeyPress = true; }; cv.KeyUp += (_, e) => keys.Remove(e.KeyCode);
         cv.LostFocus += (_, _) => keys.Clear(); cv.MouseDown += (_, e) => { cv.Focus(); if (e.Button == MouseButtons.Left || e.Button == MouseButtons.Right) Click(e.Location); };
         box.KeyDown += (_, e) =>
         {
@@ -206,7 +215,17 @@ public class OverworldPage : Page
         var t = m?["t"]?.ToString(); if (t == null || !Visible) return;
         switch (t)
         {
-            case "room": me = m["you"].GetValue<int>(); others.Clear(); foreach (var p in m["players"].AsArray()) AddOther(p); status = $"In the {Api.Cap(region)} room ({others.Count + 1} here)"; break;
+            case "room": me = m["you"].GetValue<int>(); others.Clear(); foreach (var p in m["players"].AsArray()) AddOther(p); status = $"In the {Api.Cap(region)} room ({others.Count + 1} here)"; SetBerries(m["berries"], m["top"], m["ends"]); break;
+            case "berries": SetBerries(m["list"], m["top"], m["ends"]); break;
+            case "berry": { var b = m["b"]; berries[b["id"].GetValue<int>()] = new Berry(b["id"].GetValue<int>(), b["x"].GetValue<float>() * TS, b["y"].GetValue<float>() * TS, b["k"]?.ToString() ?? "oran"); break; }
+            case "got":
+                {
+                    berries.Remove(m["id"].GetValue<int>()); berryTop = Top(m["top"]); int who = m["pid"].GetValue<int>(); string k = m["k"]?.ToString() ?? "oran";
+                    if (who == me) { int coins = k == "golden" ? 15 : 5; App.GS.Coins += coins; App.Save(); AddChat("", $"You grabbed a{(k == "oran" ? "n" : "")} {Api.Cap(k)} berry! +{coins} coins ({m["n"]} points)"); Sound.Play("buy"); }
+                    else if (!IsMuted(who) && k == "golden") AddChat("", $"{m["name"]} grabbed the golden berry!");
+                    break;
+                }
+            case "round": { var w = m["winner"]?.ToString(); if (!string.IsNullOrEmpty(w)) AddChat("", $"Berry rush over! {w} won with {m["n"]} points. A new round starts now."); break; }
             case "join": AddOther(m["p"]); if (!IsBlocked(m["p"]["pid"].GetValue<int>())) AddChat("", $"{m["p"]["name"]} came in."); break;
             case "bye": { int id = m["pid"].GetValue<int>(); if (others.Remove(id, out var gone) && !IsBlocked(id)) AddChat("", $"{gone.Name} left."); break; }
             case "p":
@@ -215,7 +234,13 @@ public class OverworldPage : Page
             case "pet": if (others.TryGetValue(m["pid"].GetValue<int>(), out var po)) po.Pet = m["pet"].GetValue<int>(); break;
             case "say":
                 { int id = m["pid"].GetValue<int>(); string txt = m["text"].ToString(), nm = m["name"].ToString(); if (id != me && IsMuted(id)) break; if (chatOff && id != me) break; AddChat(nm, txt); if (id == me) { sayMe = txt; sayMeAt = Environment.TickCount64; } else if (others.TryGetValue(id, out var s)) { s.Say = txt; s.SayAt = Environment.TickCount64; } break; }
-            case "emote": { int id = m["pid"].GetValue<int>(), e = m["e"].GetValue<int>(); if (id != me && IsMuted(id)) break; if (id == me) { myEmote = e; myEmoteAt = Environment.TickCount64; } else if (others.TryGetValue(id, out var eo)) { eo.Emote = e; eo.EmoteAt = Environment.TickCount64; } break; }
+            case "emote":
+                {
+                    int id = m["pid"].GetValue<int>(), e = m["e"].GetValue<int>(); bool forPet = (m["pet"]?.GetValue<int>() ?? 0) == 1; if (id != me && IsMuted(id)) break; long nowE = Environment.TickCount64;
+                    if (id == me) { if (forPet) { myPetEmote = e; myPetEmoteAt = nowE; } else { myEmote = e; myEmoteAt = nowE; } }
+                    else if (others.TryGetValue(id, out var eo)) { if (forPet) { eo.PetEmote = e; eo.PetEmoteAt = nowE; } else { eo.Emote = e; eo.EmoteAt = nowE; } }
+                    break;
+                }
             case "notice": AddChat("", m["text"].ToString()); break;
             case "error": status = m["error"]?.ToString() ?? "Error"; App.Toast(status, true); break;
             case "closed": status = "Disconnected"; break;
@@ -247,6 +272,7 @@ public class OverworldPage : Page
             if (Math.Abs(o.X - ox) + Math.Abs(o.Y - oy) > .3f) { o.Trail.Add(new PointF(o.X, o.Y)); if (o.Trail.Count > 80) o.Trail.RemoveAt(0); }
         }
         if (tickN % 15 == 0) CheckPads(now);
+        foreach (var b in berries.Values) if (Math.Abs(b.X - px) < TS * 1.0f && Math.Abs(b.Y - py) < TS * 1.0f && (!grabTried.TryGetValue(b.Id, out var gt) || now - gt > 400)) { grabTried[b.Id] = now; RoomLink.Send(new { t = "grab", id = b.Id }); }
         cv.Invalidate();
     }
     /// <summary>Two trainers on the two red pads = a battle. The one with the lower id sends the challenge.</summary>
@@ -267,12 +293,23 @@ public class OverworldPage : Page
         var sh = SheetFor(outfit); if (sh != null) g.DrawImage(sh, dest, set * 96 + col * 32, d * 32, 32, 32, GraphicsUnit.Pixel);
         else { using var br = new SolidBrush(T.Accent); g.FillEllipse(br, dest); }
     }
-    void Pet(Graphics g, int id, List<PointF> trail, float ownerX, float ownerY, float camX, float camY, long phase)
+    void Pet(Graphics g, int id, List<PointF> trail, float ownerX, float ownerY, float camX, float camY, long phase, int emote = -1, long emoteAt = 0)
     {
         if (id <= 0) return; if (!petImg.TryGetValue(id, out var img)) { LoadPet(id); return; }
         var p = trail.Count > 14 ? trail[trail.Count - 14] : new PointF(ownerX - 26, ownerY + 4); if (trail.Count <= 14 && trail.Count > 0) p = new PointF(trail[0].X - 4, trail[0].Y + 2);
+        long age = Environment.TickCount64 - emoteAt; bool act = emote >= 0 && age < 3000;
         float hop = (float)Math.Abs(Math.Sin(phase / 180.0)) * (trail.Count > 0 && (ownerX != p.X || ownerY != p.Y) ? 5 : 1);
-        g.DrawImage(img, (int)(p.X - camX - 20), (int)(p.Y - camY - 38 - hop), 40, 40);
+        if (act && emote == 0) hop = (float)Math.Abs(Math.Sin(age / 110.0)) * 22;   // Hop: big jumps
+        if (act && emote == 3) hop = 0;                                                // Sleep: lies still
+        int x = (int)(p.X - camX - 20), y = (int)(p.Y - camY - 38 - hop);
+        if (act && emote == 1)
+        {   // Spin: turns around (mirror every 120 ms)
+            bool flip = (age / 120) % 2 == 1; if (flip) g.DrawImage(img, new Rectangle(x + 40, y, -40, 40)); else g.DrawImage(img, x, y, 40, 40);
+        }
+        else g.DrawImage(img, x, y, 40, 40);
+        if (act && emote == 2) EmoteBubble(g, x + 20, y - 2, 0, emoteAt);            // Love: heart bubble
+        if (act && emote == 3) EmoteBubble(g, x + 20, y - 2, 7, emoteAt);            // Sleep: Zzz bubble
+        if (act && emote == 4) EmoteBubble(g, x + 20, y - 2, 6, emoteAt);            // Angry
     }
     async void LoadPet(int id) { if (!petLoading.Add(id)) return; try { var im = await Api.Sprite(id); if (im != null) petImg[id] = im; } catch { } }
     void Draw(object s, PaintEventArgs e)
@@ -284,17 +321,22 @@ public class OverworldPage : Page
         // the two battle pads on the plaza
         var occupied = new bool[2]; occupied[0] = false; for (int i = 0; i < 2; i++) occupied[i] = PadAt(px, py) == i || others.Values.Any(o => PadAt(o.X, o.Y) == i && !IsBlocked(o.Pid));
         for (int i = 0; i < 2; i++) { var (bx, by) = Pads[i]; var r = new Rectangle((int)(bx * TS - camX), (int)(by * TS - camY), TS * 2, TS * 2); using var fill = new SolidBrush(occupied[i] ? Color.FromArgb(120, 255, 80, 80) : Color.FromArgb(50, 255, 80, 80)); g.FillEllipse(fill, r); using var pen = new Pen(Color.FromArgb(220, 255, 70, 70), 3); g.DrawEllipse(pen, r); g.DrawLine(pen, r.X + 2, r.Y + r.Height / 2, r.Right - 2, r.Y + r.Height / 2); }
+        // lamp posts on the plaza corners, and the berries of Berry rush
+        foreach (var (lx, ly2) in Lamps) { int sx = (int)(lx * TS - camX), sy = (int)(ly2 * TS - camY); using var pole = new SolidBrush(Color.FromArgb(60, 64, 76)); g.FillRectangle(pole, sx - 2, sy - 30, 4, 30); using var head = new SolidBrush(Night() > 0 ? Color.FromArgb(255, 236, 160) : Color.FromArgb(200, 206, 220)); g.FillEllipse(head, sx - 6, sy - 38, 12, 10); }
+        foreach (var b in berries.Values) DrawBerry(g, b.X - camX, b.Y - camY, b.K);
         // people and pets, back to front
         long ph = Environment.TickCount64; var all = new List<(float y, Action a)>();
         all.Add((py, () => { Sprite(g, px, py, dir, moved, run && moved, sex, App.GS?.Outfit ?? "rookie", camX, camY); Label(g, App.GS?.Online?.Name ?? "You", px - camX, py - camY - TS * Scale + 6, sayMe, sayMeAt, true); EmoteBubble(g, px - camX, py - camY - TS * Scale - 10, myEmote, myEmoteAt); }));
-        if ((App.GS?.RoomPet ?? 0) > 0) { var pp = myTrail.Count > 14 ? myTrail[myTrail.Count - 14] : new PointF(px - 26, py + 4); all.Add((pp.Y - 1, () => Pet(g, App.GS.RoomPet, myTrail, px, py, camX, camY, ph))); }
+        if ((App.GS?.RoomPet ?? 0) > 0) { var pp = myTrail.Count > 14 ? myTrail[myTrail.Count - 14] : new PointF(px - 26, py + 4); all.Add((pp.Y - 1, () => Pet(g, App.GS.RoomPet, myTrail, px, py, camX, camY, ph, myPetEmote, myPetEmoteAt))); }
         foreach (var o in others.Values)
         {
             if (IsBlocked(o.Pid)) continue; var oo = o; bool muted = IsMuted(o.Pid);
             all.Add((o.Y, () => { Sprite(g, oo.X, oo.Y, oo.Dir, oo.Moving, oo.Run && oo.Moving, oo.Sex, oo.Outfit, camX, camY); Label(g, oo.Name, oo.X - camX, oo.Y - camY - TS * Scale + 6, muted ? null : oo.Say, oo.SayAt, false); if (!muted) EmoteBubble(g, oo.X - camX, oo.Y - camY - TS * Scale - 10, oo.Emote, oo.EmoteAt); }));
-            if (o.Pet > 0) { var pp = o.Trail.Count > 14 ? o.Trail[o.Trail.Count - 14] : new PointF(o.X - 26, o.Y + 4); all.Add((pp.Y - 1, () => Pet(g, oo.Pet, oo.Trail, oo.X, oo.Y, camX, camY, ph))); }
+            if (o.Pet > 0) { var pp = o.Trail.Count > 14 ? o.Trail[o.Trail.Count - 14] : new PointF(o.X - 26, o.Y + 4); all.Add((pp.Y - 1, () => Pet(g, oo.Pet, oo.Trail, oo.X, oo.Y, camX, camY, ph, muted ? -1 : oo.PetEmote, oo.PetEmoteAt))); }
         }
         foreach (var (_, a) in all.OrderBy(v => v.y)) a();
+        DrawSky(g, camX, camY);
+        DrawBerryBoard(g);
         // chat log and status
         long now = Environment.TickCount64; int ly = cv.Height - 12;
         foreach (var c in Enumerable.Reverse(chat.Where(c => now - c.at < 25000).TakeLast(7).ToList()))
@@ -379,6 +421,118 @@ public class OverworldPage : Page
         }
     }
 
+    // ---------- pet emotes ----------
+    static readonly string[] PetEmoteNames = { "Hop", "Spin", "Love", "Sleep" };
+    void SendPetEmote(int e)
+    {
+        if ((App.GS?.RoomPet ?? 0) <= 0) { App.Toast("Pick a pet first (Pet button)."); return; }
+        RoomLink.Send(new { t = "emote", e, pet = 1 }); myPetEmote = e; myPetEmoteAt = Environment.TickCount64;
+    }
+
+    // ---------- day and night (follows your PC clock; the Sky button forces day or night) ----------
+    static readonly (int x, int y)[] Lamps = { (16, 9), (25, 9), (16, 17), (25, 17) };
+    /// <summary>0 = day, 1 = evening, 2 = night.</summary>
+    int Night()
+    {
+        if (sky == "day") return 0; if (sky == "night") return 2;
+        int h = DateTime.Now.Hour; return h >= 7 && h < 17 ? 0 : (h >= 17 && h < 20) || h == 6 ? 1 : 2;
+    }
+    void DrawSky(Graphics g, float camX, float camY)
+    {
+        int n = Night(); if (n == 0) return;
+        var full = new Rectangle(0, 0, cv.Width, cv.Height);
+        using var path = new System.Drawing.Drawing2D.GraphicsPath { FillMode = System.Drawing.Drawing2D.FillMode.Alternate };
+        path.AddRectangle(full);
+        if (n == 2)
+        {   // holes of light around the lamps and every trainer
+            foreach (var (lx, ly) in Lamps) path.AddEllipse(lx * TS - camX - 70, ly * TS - camY - 90, 140, 120);
+            path.AddEllipse(px - camX - 55, py - camY - 75, 110, 100);
+            foreach (var o in others.Values) if (!IsBlocked(o.Pid)) path.AddEllipse(o.X - camX - 45, o.Y - camY - 65, 90, 85);
+        }
+        using var shade = new SolidBrush(n == 2 ? Color.FromArgb(150, 8, 14, 46) : Color.FromArgb(60, 255, 120, 40));
+        g.FillPath(shade, path);
+        if (n == 2)
+        {
+            using var glow = new SolidBrush(Color.FromArgb(40, 255, 220, 120));
+            foreach (var (lx, ly) in Lamps) g.FillEllipse(glow, lx * TS - camX - 70, ly * TS - camY - 90, 140, 120);
+            // lit windows on the buildings
+            using var win = new SolidBrush(Color.FromArgb(200, 255, 214, 110));
+            int x0 = Math.Max(0, (int)(camX / TS)), y0 = Math.Max(1, (int)(camY / TS)), x1 = Math.Min(WW - 1, (int)((camX + cv.Width) / TS)), y1 = Math.Min(WH - 1, (int)((camY + cv.Height) / TS));
+            for (int x = x0; x <= x1; x++) for (int y = y0; y <= y1; y++) if (map[x, y] == 6 && map[x, y - 1] == 6 && (x + y) % 2 == 0) g.FillRectangle(win, x * TS - camX + 9, y * TS - camY + 8, 14, 12);
+        }
+        string label = n == 2 ? "Night" : "Evening"; var sz = g.MeasureString(label, T.Small);
+        using (var bg = new SolidBrush(Color.FromArgb(170, 10, 16, 30))) g.FillRectangle(bg, 296, 8, sz.Width + 12, 24);
+        using (var tx = new SolidBrush(n == 2 ? Color.FromArgb(180, 200, 255) : Color.FromArgb(255, 190, 120))) g.DrawString(label, T.Small, tx, 302, 12);
+    }
+
+    // ---------- mini-games: Berry rush (server) and rock paper scissors (trainer to trainer) ----------
+    void SetBerries(JsonNode list, JsonNode top, JsonNode ends)
+    {
+        berries.Clear(); if (list is JsonArray a) foreach (var b in a) berries[b["id"].GetValue<int>()] = new Berry(b["id"].GetValue<int>(), b["x"].GetValue<float>() * TS, b["y"].GetValue<float>() * TS, b["k"]?.ToString() ?? "oran");
+        berryTop = Top(top); berryEnds = ends?.GetValue<long>() ?? 0;
+    }
+    static List<(string, int)> Top(JsonNode t) => t is JsonArray a ? a.Select(x => (x["name"]?.ToString() ?? "?", x["n"]?.GetValue<int>() ?? 0)).ToList() : new();
+    void DrawBerry(Graphics g, float x, float y, string k)
+    {
+        float bob = (float)Math.Sin(Environment.TickCount64 / 220.0 + x) * 2; var c = k switch { "sitrus" => Color.FromArgb(250, 210, 60), "pecha" => Color.FromArgb(250, 150, 190), "rawst" => Color.FromArgb(90, 200, 120), "golden" => Color.FromArgb(255, 200, 0), _ => Color.FromArgb(70, 130, 240) };
+        using var sh = new SolidBrush(Color.FromArgb(70, 0, 0, 0)); g.FillEllipse(sh, x - 8, y - 3, 16, 6);
+        using var br = new SolidBrush(c); g.FillEllipse(br, x - 8, y - 20 + bob, 16, 16);
+        using var lf = new SolidBrush(Color.FromArgb(40, 150, 60)); g.FillEllipse(lf, x - 2, y - 25 + bob, 9, 6);
+        if (k == "golden") { using var sp = new Pen(Color.FromArgb(200, 255, 255, 255), 2); int s = (int)(Environment.TickCount64 / 150 % 4); g.DrawLine(sp, x - 12 + s, y - 22 + bob, x - 8 + s, y - 26 + bob); g.DrawLine(sp, x + 10 - s, y - 10 + bob, x + 14 - s, y - 14 + bob); }
+    }
+    void DrawBerryBoard(Graphics g)
+    {
+        var lines = new List<string> { "Berry rush" + (berryEnds > 0 ? $"  ({Math.Max(0, (berryEnds - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) / 60000)} min left)" : "") };
+        if (berryTop.Count == 0) lines.Add("Walk over a berry to grab it!"); else lines.AddRange(berryTop.Take(5).Select((v, i) => $"{i + 1}. {v.name}  {v.n}"));
+        int w = 200, h = lines.Count * 16 + 10, x = cv.Width - w - 10, y = 10;
+        using (var bg = new SolidBrush(Color.FromArgb(170, 10, 16, 30))) g.FillRectangle(bg, x, y, w, h);
+        for (int i = 0; i < lines.Count; i++) { using var tx = new SolidBrush(i == 0 ? T.Accent : Color.White); g.DrawString(lines[i], T.Small, tx, x + 8, y + 5 + i * 16); }
+    }
+    void GamesHelp() => Dlg.Info(App, "Plaza mini-games",
+        "Berry rush: berries pop up on the plaza. Walk over one to grab it. Normal berries are 1 point and 5 coins, the golden berry is 3 points and 15 coins. Each round lasts 10 minutes, and the top trainer wins.\n\n" +
+        "Rock paper scissors: click a trainer and pick Play rock paper scissors.\n\nBattle pads: stand on one red pad while another trainer stands on the other one.");
+
+    /// <summary>What another trainer sees when they ask for my card (kept small: the room only passes 600 bytes).</summary>
+    object MyCard()
+    {
+        var gs = App.GS; var badges = string.Concat(Gyms.All.Select(gy => gs.Badges.Contains(gy.Badge) ? '1' : '0'));
+        return new
+        {
+            n = gs.Online?.Name ?? gs.Trainer, ti = gs.Title ?? "", o = gs.Outfit ?? "rookie", b = badges, c = gs.Caught.Count, r = gs.Ribbons.Count, w = gs.Wins + gs.TrainerWins,
+            s = gs.Symbols.Count, f = gs.FrontierBest.Count == 0 ? 0 : gs.FrontierBest.Values.Max(), fc = gs.Online?.FriendCode ?? "",
+            p = gs.Party.Take(6).Select(m => new[] { m.Id, m.Level, m.Shiny ? 1 : 0 }).ToArray(), pn = gs.Party.Take(6).Select(m => (m.Display ?? "").Length > 12 ? m.Display[..12] : m.Display ?? "").ToArray(),
+        };
+    }
+    void ShowCard(JsonNode d, string name)
+    {
+        if (d == null) return;
+        var g = new GameState { Trainer = d["n"]?.ToString() ?? name, Title = d["ti"]?.ToString() ?? "", Outfit = d["o"]?.ToString() ?? "rookie", Wins = d["w"]?.GetValue<int>() ?? 0 };
+        var b = d["b"]?.ToString() ?? ""; for (int i = 0; i < Gyms.All.Length && i < b.Length; i++) if (b[i] == '1') g.Badges.Add(Gyms.All[i].Badge);
+        g.Caught.AddRange(Enumerable.Range(1, Math.Clamp(d["c"]?.GetValue<int>() ?? 0, 0, 5000)));
+        for (int i = 0; i < Math.Clamp(d["r"]?.GetValue<int>() ?? 0, 0, 200); i++) g.Ribbons.Add("r" + i);
+        for (int i = 0; i < Math.Clamp(d["s"]?.GetValue<int>() ?? 0, 0, 50); i++) g.Symbols.Add("s" + i);
+        var fb = d["f"]?.GetValue<int>() ?? 0; if (fb > 0) g.FrontierBest["best"] = fb;
+        var fc = d["fc"]?.ToString(); if (!string.IsNullOrEmpty(fc)) g.Online = new OnlineInfo { Name = g.Trainer, FriendCode = fc };
+        var names = d["pn"] as JsonArray; int pi = -1;
+        if (d["p"] is JsonArray party) foreach (var m in party.Take(6))
+        {
+            pi++; int id = m[0]?.GetValue<int>() ?? 0; if (id <= 0 || id > 1025) continue; var nm = names != null && pi < names.Count ? names[pi]?.ToString() : null;
+            g.Party.Add(new Mon { Id = id, Species = "#" + id, Name = string.IsNullOrWhiteSpace(nm) ? "#" + id : nm, Level = Math.Clamp(m[1]?.GetValue<int>() ?? 1, 1, 100), Shiny = (m[2]?.GetValue<int>() ?? 0) == 1 });
+        }
+        using var f = new TrainerCardForm(g); f.ShowDialog(App); cv.Focus();
+    }
+
+    static readonly string[] Rps = { "Rock", "Paper", "Scissors" };
+    string PickRps(string vs) { var p = Dlg.Pick(App, "Rock paper scissors", "Pick one against " + vs + ":", Rps, s => s); cv.Focus(); return p; }
+    void RpsResult(string vs, string mine, string theirs)
+    {
+        if (theirs == null || Array.IndexOf(Rps, theirs) < 0 || mine == null) return;
+        int a = Array.IndexOf(Rps, mine), b = Array.IndexOf(Rps, theirs); int r = (a - b + 3) % 3;
+        string res = r == 0 ? "It's a tie!" : r == 1 ? "You win!" : $"{vs} wins!";
+        AddChat("", $"Rock paper scissors: you picked {mine}, {vs} picked {theirs}. {res}");
+        SendEmote(r == 1 ? 3 : r == 2 ? 4 : 2);
+    }
+
     // ---------- clicking a trainer ----------
     void Click(Point p)
     {
@@ -389,6 +543,8 @@ public class OverworldPage : Page
         menu.Items.Add(new ToolStripLabel(hit.Name + (Math.Abs(hit.X - px) + Math.Abs(hit.Y - py) > 260 ? "  (far away)" : "")) { ForeColor = T.Accent });
         menu.Items.Add("Challenge to a friendly battle", null, (_, _) => { RoomLink.Send(new { t = "to", to = hit.Pid, k = "challenge", data = new { } }); App.Toast($"Challenge sent to {hit.Name}."); });
         menu.Items.Add("Offer a trade", null, async (_, _) => await StartTrade(hit));
+        menu.Items.Add("See trainer card", null, (_, _) => { RoomLink.Send(new { t = "to", to = hit.Pid, k = "card_req", data = new { } }); App.Toast($"Asking {hit.Name} for their trainer card..."); });
+        menu.Items.Add("Play rock paper scissors", null, (_, _) => { RoomLink.Send(new { t = "to", to = hit.Pid, k = "rps_req", data = new { } }); App.Toast($"Rock paper scissors request sent to {hit.Name}."); });
         menu.Items.Add(new ToolStripSeparator());
         bool muted = gs.RoomMuted.Contains(hit.Pid);
         menu.Items.Add(muted ? "Unmute chat" : "Mute chat", null, (_, _) => { if (muted) gs.RoomMuted.Remove(hit.Pid); else gs.RoomMuted.Add(hit.Pid); App.Save(); App.Toast(muted ? $"{hit.Name} is unmuted." : $"{hit.Name} is muted."); });
@@ -416,6 +572,22 @@ public class OverworldPage : Page
                     else RoomLink.Send(new { t = "to", to = from, k = "decline", data = new { } });
                     break;
                 case "decline": App.Toast($"{name} said no to the battle."); break;
+                case "card_req": RoomLink.Send(new { t = "to", to = from, k = "card", data = MyCard() }); break;
+                case "card": ShowCard(data, name); break;
+                case "rps_req":
+                    {
+                        if (!Dlg.Yes(App, "Rock paper scissors", $"{name} wants to play rock paper scissors. Play?")) { RoomLink.Send(new { t = "to", to = from, k = "rps_no", data = new { } }); break; }
+                        var pick = PickRps(name); if (pick == null) { RoomLink.Send(new { t = "to", to = from, k = "rps_no", data = new { } }); break; }
+                        rpsMine[from] = pick; RoomLink.Send(new { t = "to", to = from, k = "rps_yes", data = new { } }); App.Toast($"Waiting for {name} to pick..."); break;
+                    }
+                case "rps_no": App.Toast($"{name} did not want to play."); break;
+                case "rps_yes": { var pick = PickRps(name); if (pick == null) break; rpsMine[from] = pick; RoomLink.Send(new { t = "to", to = from, k = "rps_pick", data = new { p = pick } }); break; }
+                case "rps_pick":
+                    {   // the one who asked picked: send our pick back, both sides show the result
+                        if (!rpsMine.Remove(from, out var mineP)) break; var theirs = data?["p"]?.ToString();
+                        RoomLink.Send(new { t = "to", to = from, k = "rps_res", data = new { p = mineP } }); RpsResult(name, mineP, theirs); break;
+                    }
+                case "rps_res": { if (!rpsMine.Remove(from, out var mineP)) break; RpsResult(name, mineP, data?["p"]?.ToString()); break; }
                 case "accept":
                     {
                         await Api.EnsureParty(gs); var team = Online.MyTeamJson(); if (team.Count == 0) { App.Toast("Heal your Pokemon first.", true); RoomLink.Send(new { t = "to", to = from, k = "decline", data = new { } }); return; }

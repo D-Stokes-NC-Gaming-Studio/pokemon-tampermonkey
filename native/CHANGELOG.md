@@ -3,6 +3,15 @@
 Windows app (no browser). Download `Pokemon.Battle.Setup.exe` from the release and run it. The app updates itself.
 Each section below is the text of that GitHub release.
 
+## 2.20.0
+**Battle room: trainer cards, pet emotes, day and night, mini-games.**
+- **Trainer cards.** Click a trainer and pick See trainer card. My card shows your own.
+- **Pet emotes.** Hop, Spin, Love and Sleep buttons (or Ctrl+1-4). Everyone in the room sees your pet do it.
+- **Day and night.** The room follows your PC clock: evening glow, then night with lamp light around the plaza, trainers and windows. The Sky button forces day or night.
+- **Plaza mini-games.** Berry rush: berries pop up on the plaza, walk over them to grab them (5 coins, golden berry 15 coins), top trainer wins each 10-minute round. Rock paper scissors with any trainer.
+- **Fix:** the battle room no longer says Sign in first when the Node server cannot reach the database; it checks your account with the PHP server instead.
+- **Fix:** Settings no longer hides the server and save folder text behind the server status card.
+
 ## 2.19.1
 **Node server by default.**
 - The game now uses the new Node server (https://a819b3tm44.c44.airoapp.ai) without any setup.
