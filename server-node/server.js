@@ -13,9 +13,12 @@ const admin = require('./admin');
 const env = process.env;
 const cfg = {
   port: +env.PORT || 3000,
-  db: { host: env.DB_HOST || 'localhost', port: +env.DB_PORT || 3306, database: env.DB_NAME, user: env.DB_USER, password: env.DB_PASS, waitForConnections: true, connectionLimit: 8, charset: 'utf8mb4', connectTimeout: 8000,
+  // PKM_DB_* win over DB_*: hosts like GoDaddy Airo fill DB_* with their own empty database, but the game's data is in the
+  // MySQL the PHP site uses. DB_PASSWORD (Airo's name) works as well as DB_PASS.
+  db: { host: env.PKM_DB_HOST || env.DB_HOST || 'localhost', port: +(env.PKM_DB_PORT || env.DB_PORT) || 3306, database: env.PKM_DB_NAME || env.DB_NAME,
+    user: env.PKM_DB_USER || env.DB_USER, password: env.PKM_DB_PASS || env.DB_PASS || env.DB_PASSWORD, waitForConnections: true, connectionLimit: 8, charset: 'utf8mb4', connectTimeout: 8000,
     // DB_SSL=1: TLS to MySQL (needed by MySQL 8 caching_sha2_password over the network). DB_SSL=strict also checks the certificate.
-    ...(env.DB_SSL ? { ssl: { rejectUnauthorized: env.DB_SSL === 'strict' } } : {}) },
+    ...((env.PKM_DB_SSL || env.DB_SSL) ? { ssl: { rejectUnauthorized: (env.PKM_DB_SSL || env.DB_SSL) === 'strict' } } : {}) },
   fallback: env.PHP_FALLBACK_URL || 'https://dstokesncstudio.com/poke/api/index.php',
   ratePerMinute: +env.RATE_PER_MINUTE || 90,
   expireDays: +env.EXPIRE_DAYS || 30,
