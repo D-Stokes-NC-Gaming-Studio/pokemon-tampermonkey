@@ -34,8 +34,13 @@ function logErr(msg) { serverLog.errors.push({ t: Date.now(), msg: String(msg).s
 class ApiError extends Error { constructor(msg, http = 400) { super(msg); this.http = http; } }
 
 let pool = null;
+// When MySQL can't be reached (ETIMEDOUT, ECONNREFUSED, login refused), skip it for a minute and let PHP answer at once.
+let dbDownUntil = 0;
+const DB_DOWN = /^(ETIMEDOUT|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ECONNRESET|ER_ACCESS_DENIED_ERROR|ER_DBACCESS_DENIED_ERROR|ER_BAD_DB_ERROR|PROTOCOL_CONNECTION_LOST|HANDSHAKE_\w+)$/;
+const dbDown = () => Date.now() < dbDownUntil;
+function noteDb(e) { if (e && (DB_DOWN.test(String(e.code || '')) || /caching_sha2|RSA public key/.test(String(e.message || '')))) dbDownUntil = Date.now() + 60e3; }
 const db = () => (pool ||= mysql.createPool(cfg.db));
-const q = async (sql, args = []) => (await db().query(sql, args))[0];
+const q = async (sql, args = []) => { try { return (await db().query(sql, args))[0]; } catch (e) { noteDb(e); throw e; } };
 const one = async (sql, args = []) => (await q(sql, args))[0];
 const count = async (sql, args = []) => Number(Object.values((await one(sql, args)) || { c: 0 })[0]) || 0;
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -331,13 +336,13 @@ const open = new Set(['hello', 'register', 'replay_get']);
 let dbSeen = { at: 0, v: 'unknown' };
 async function dbState() {
   if (Date.now() - dbSeen.at < 30e3) return dbSeen.v;
-  let v = 'ok'; try { await q('SELECT 1'); } catch (e) { v = 'down: ' + (e.code || 'error') + (/caching_sha2|RSA public key/.test(e.message || '') ? ' (set DB_SSL=1)' : ''); }
+  let v = 'ok'; try { dbDownUntil = 0; await q('SELECT 1'); } catch (e) { v = 'down: ' + (e.code || 'error') + (/caching_sha2|RSA public key/.test(e.message || '') ? ' (set DB_SSL=1)' : ''); }
   dbSeen = { at: Date.now(), v }; return v;
 }
 
 // The battle room signs players in over the WebSocket. If this app cannot reach the database, ask the PHP server who they are.
 async function authRoom(m) {
-  try { return await auth(m); }
+  try { if (dbDown()) throw new Error('database down'); return await auth(m); }
   catch (e) {
     if (e instanceof ApiError) throw e;
     const f = await forward('me', { pid: m.pid, sec: m.sec });
@@ -368,7 +373,7 @@ async function handle(req, res) {
     if (req.method !== 'POST' && a !== 'hello') throw new ApiError('Use POST.', 405);
     const inp = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
     rate(req.ip || '0');
-    if (!actions[a]) { ev.php = true; const f = await forward(a, inp); if (a.startsWith('live_') && f.out && f.out.ok) push.notify(inp.id || f.out.id); return res.status(f.http).json(f.out); }
+    if (!actions[a] || (dbDown() && a !== 'hello')) { ev.php = true; const f = await forward(a, inp); if (a.startsWith('live_') && f.out && f.out.ok) push.notify(inp.id || f.out.id); return res.status(f.http).json(f.out); }
     const me = open.has(a) ? null : await auth(inp);
     return res.json({ ok: true, ...(await actions[a](inp, me, { ip: req.ip || '0' })) });
   } catch (e) {
