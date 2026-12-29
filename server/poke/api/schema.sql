@@ -1,6 +1,8 @@
 -- Pokémon Battle (Full Edition) online server tables (MySQL / MariaDB).
 -- Import this in GoDaddy cPanel → phpMyAdmin → your database → Import.
 -- (The API also creates these tables by itself on the first request if they are missing.)
+-- Tables and columns added after 4.2 (including 4.7: pkm_coop, pkm_coop_claims, pkm_players.reg_ip, pkm_trades.pending_at / taker_claimed)
+-- are always created and updated by the API itself (see pkm_steps3, pkm_steps4 and pkm_steps5), so you don't need to import them here.
 
 CREATE TABLE IF NOT EXISTS pkm_players (
   id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,

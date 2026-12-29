@@ -225,15 +225,27 @@ public static class Api
     public static string ServerBase = "https://dstokesncstudio.com/poke/api/";
     public static bool UsedBackup;
     static string baseCache;
+    /// <summary>The Node.js server (GoDaddy Airo). Used by default; the PHP server is the backup when it does not answer.</summary>
+    public static string NodeDefault = "https://a819b3tm44.c44.airoapp.ai/";
+    static DateTime nodeDownUntil = DateTime.MinValue;
     public static string ServerFile => Path.Combine(DataDir, "server.txt");
-    /// <summary>The server the game talks to: the PHP one by default, or the address saved in server.txt (for the Node.js server).</summary>
+    /// <summary>The server the game talks to: the Node server by default, the address saved in server.txt, or PHP only when server.txt says "php".</summary>
     public static string BaseUrl
     {
         get
         {
             if (baseCache != null) return baseCache;
-            try { if (File.Exists(ServerFile)) { var s = File.ReadAllText(ServerFile).Trim(); if (s.StartsWith("https://")) return baseCache = s.EndsWith("/") ? s : s + "/"; } } catch { }
-            return baseCache = ServerBase;
+            try
+            {
+                if (File.Exists(ServerFile))
+                {
+                    var s = File.ReadAllText(ServerFile).Trim();
+                    if (s.Equals("php", StringComparison.OrdinalIgnoreCase)) return baseCache = ServerBase;
+                    if (s.StartsWith("https://")) return baseCache = s.EndsWith("/") ? s : s + "/";
+                }
+            }
+            catch { }
+            return baseCache = NodeDefault;
         }
     }
     /// <summary>Asks a server if it is alive. Returns (ok, milliseconds, "Node" or "PHP").</summary>
@@ -252,11 +264,12 @@ public static class Api
     public static void SetServer(string url)
     {
         url = (url ?? "").Trim();
-        if (url == "") { try { File.Delete(ServerFile); } catch { } baseCache = null; return; }
+        if (url == "") { try { File.Delete(ServerFile); } catch { } baseCache = null; nodeDownUntil = DateTime.MinValue; return; }
+        if (url.Equals("php", StringComparison.OrdinalIgnoreCase)) { Directory.CreateDirectory(DataDir); File.WriteAllText(ServerFile, "php"); baseCache = null; return; }
         if (!url.StartsWith("https://")) throw new Exception("The address must start with https://");
         Directory.CreateDirectory(DataDir); File.WriteAllText(ServerFile, url); baseCache = null;
     }
-    public const string Version = "2.19.0";
+    public const string Version = "2.19.1";
 
     // ---------- PokeAPI ----------
     public static async Task<JsonNode> Get(string url)
@@ -586,24 +599,42 @@ public static class Api
         var o = body == null ? new JsonObject() : JsonSerializer.SerializeToNode(body) as JsonObject ?? new JsonObject();
         if (gs?.Online != null) { o["pid"] = gs.Online.Pid; o["sec"] = gs.Online.Sec; }
         var content = new StringContent(o.ToJsonString(), System.Text.Encoding.UTF8, "application/json");
-        string txt; int code;
-        try
+        string txt = null; int code = 0;
+        bool node = BaseUrl != ServerBase;
+        if (node && DateTime.UtcNow < nodeDownUntil) node = false;   // Node failed a moment ago: use PHP without waiting
+        if (node)
         {
-            using var r = await Http.PostAsync(BaseUrl + "?a=" + action, content);
-            txt = await r.Content.ReadAsStringAsync(); code = (int)r.StatusCode;
-            if (code >= 500 && BaseUrl != ServerBase) throw new HttpRequestException("Node server error " + code);
+            try
+            {
+                using var cts = new CancellationTokenSource(12000);
+                using var r = await Http.PostAsync(BaseUrl + "?a=" + action, content, cts.Token);
+                txt = await r.Content.ReadAsStringAsync(cts.Token); code = (int)r.StatusCode;
+                // Down, broken, or a host page instead of the game API (502 / 404 / sign-in page): use PHP
+                if (code >= 500 || !LooksLikeApi(txt)) throw new HttpRequestException("Node server error " + code);
+                UsedBackup = false;
+            }
+            catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException || ex is OperationCanceledException)
+            {
+                nodeDownUntil = DateTime.UtcNow.AddMinutes(2);
+                txt = null;
+            }
         }
-        catch (Exception ex) when (BaseUrl != ServerBase && (ex is HttpRequestException || ex is TaskCanceledException))
+        if (txt == null)
         {
-            // The Node server is down or broken: the PHP server is the backup, so try it once.
             var again = new StringContent(o.ToJsonString(), System.Text.Encoding.UTF8, "application/json");
             using var r2 = await Http.PostAsync(ServerBase + "?a=" + action, again);
-            txt = await r2.Content.ReadAsStringAsync(); code = (int)r2.StatusCode; UsedBackup = true;
+            txt = await r2.Content.ReadAsStringAsync(); code = (int)r2.StatusCode; UsedBackup = BaseUrl != ServerBase;
         }
         JsonNode j;
         try { j = JsonNode.Parse(txt); } catch { throw new Exception("The server sent something unexpected (HTTP " + code + ")."); }
         if (!(j["ok"]?.GetValue<bool>() ?? false)) throw new Exception(j["error"]?.GetValue<string>() ?? "Server error.");
         return j;
+    }
+
+    /// <summary>True when the body is the game API's JSON ({"ok":...}), not an HTML error or host sign-in page.</summary>
+    static bool LooksLikeApi(string t)
+    {
+        try { return JsonNode.Parse(t ?? "") is JsonObject j && j.ContainsKey("ok"); } catch { return false; }
     }
 
     public static JsonObject ToServerMon(Mon m) => new()

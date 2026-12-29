@@ -3,12 +3,14 @@
 // Every request is one POST with a JSON body to index.php?a=<action>. Responses are JSON: {"ok":true,...} or {"ok":false,"error":"..."}.
 declare(strict_types=1);
 
-const PKM_API_VERSION = 4;
-const PKM_SCHEMA = 4;
+const PKM_API_VERSION = 5;
+const PKM_SCHEMA = 5;
 const PKM_MAX_BODY = 32768;
 require __DIR__ . '/social.php';
 require __DIR__ . '/more.php';
 require __DIR__ . '/extra.php';
+require __DIR__ . '/safety.php';
+require __DIR__ . '/coop.php';
 
 final class PkmError extends Exception
 {
@@ -38,7 +40,10 @@ function pkm_config(): array
     if (!is_array($c) || empty($c['dsn'])) throw new PkmError('config.php is not filled in.', 503);
     return $c + [
         'user' => null, 'pass' => null, 'allow_register' => true, 'max_home' => 60, 'max_open_trades' => 5,
-        'max_wonder_waiting' => 3, 'rate_per_minute' => 90, 'register_per_hour' => 5, 'expire_days' => 30,
+        'starter_ip_lock' => true, 'max_wonder_waiting' => 3, 'rate_per_minute' => 90, 'register_per_hour' => 5, 'expire_days' => 30,
+        // 4.7 trade safety and co-op
+        'trade_min_age_hours' => 24, 'max_trades_per_day' => 25, 'max_accounts_per_ip' => 6, 'block_same_ip_trades' => false, 'max_pending_offers' => 3,
+        'dungeon_always_open' => false, 'coop_min_step_seconds' => 3, 'coop_min_fight_seconds' => 2,
     ];
 }
 
@@ -119,7 +124,7 @@ function pkm_migrate(PDO $db): void
         'CREATE INDEX idx_fgifts_to ON pkm_fgifts (receiver, claimed)',
         'CREATE INDEX idx_players_fc ON pkm_players (friend_code)',
     ];
-    $steps = array_merge($steps, pkm_steps3($my, $end, $id), pkm_steps4($my, $end, $id));
+    $steps = array_merge($steps, pkm_steps3($my, $end, $id), pkm_steps4($my, $end, $id), pkm_steps5($my, $end, $id));
     foreach ($steps as $q) {
         try { $db->exec($my ? $q : str_replace('MEDIUMTEXT', 'TEXT', $q)); } catch (PDOException $e) { /* column or index already there */ }
     }
@@ -199,7 +204,7 @@ function pkm_auth(PDO $db, array $in): array
     $pid = (int)($in['pid'] ?? 0);
     $sec = (string)($in['sec'] ?? '');
     if ($pid <= 0 || !preg_match('/^[a-f0-9]{64}$/', $sec)) throw new PkmError('Sign in first.', 401);
-    $st = $db->prepare('SELECT id, name, sec_hash, banned, banned_until FROM pkm_players WHERE id = ?');
+    $st = $db->prepare('SELECT id, name, sec_hash, banned, banned_until, created FROM pkm_players WHERE id = ?');
     $st->execute([$pid]);
     $p = $st->fetch();
     if (!$p || !hash_equals($p['sec_hash'], hash('sha256', $sec))) throw new PkmError('Your online account was not found. Make a new one in the game.', 401);
@@ -222,6 +227,66 @@ function pkm_count(PDO $db, string $sql, array $args): int
     return (int)$st->fetchColumn();
 }
 
+const PKM_STARTERS = [
+    'bulbasaur', 'charmander', 'squirtle', 'chikorita', 'cyndaquil', 'totodile', 'treecko', 'torchic', 'mudkip',
+    'turtwig', 'chimchar', 'piplup', 'snivy', 'tepig', 'oshawott', 'chespin', 'fennekin', 'froakie',
+    'rowlet', 'litten', 'popplio', 'grookey', 'scorbunny', 'sobble', 'sprigatito', 'fuecoco', 'quaxly',
+];
+
+/** Stored in pkm_meta as "a,b,c|chosen" under a key made from the visitor's hashed IP. Returns [trio, chosen]. */
+function pkm_starter_row(PDO $db): array
+{
+    $st = $db->prepare('SELECT v FROM pkm_meta WHERE k = ?');
+    $st->execute([pkm_starter_key()]);
+    $v = $st->fetchColumn();
+    if (!is_string($v) || $v === '') return [null, ''];
+    $p = explode('|', $v, 2);
+    return [explode(',', $p[0]), $p[1] ?? ''];
+}
+
+function pkm_starter_key(): string
+{
+    return 'st_' . substr(pkm_ip_key(), 0, 37);
+}
+
+function pkm_starter_save(PDO $db, array $trio, string $chosen): void
+{
+    $v = implode(',', $trio) . '|' . $chosen;
+    if (pkm_is_mysql($db)) $db->prepare('INSERT INTO pkm_meta (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)')->execute([pkm_starter_key(), $v]);
+    else $db->prepare('INSERT INTO pkm_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v')->execute([pkm_starter_key(), $v]);
+}
+
+/** The 3 random starters offered to this visitor. With starter_ip_lock on, the same visitor always gets the same three. */
+function pkm_starter_get(PDO $db, array $cfg): array
+{
+    if (empty($cfg['starter_ip_lock'])) {
+        $pool = PKM_STARTERS; shuffle($pool);
+        return ['trio' => array_slice($pool, 0, 3), 'chosen' => ''];
+    }
+    [$trio, $chosen] = pkm_starter_row($db);
+    $ok = is_array($trio) && count($trio) === 3 && count(array_diff($trio, PKM_STARTERS)) === 0;
+    if (!$ok) {
+        $pool = PKM_STARTERS; shuffle($pool);
+        $trio = array_slice($pool, 0, 3);
+        $chosen = '';
+        pkm_starter_save($db, $trio, $chosen);
+    }
+    return ['trio' => $trio, 'chosen' => in_array($chosen, $trio, true) ? $chosen : ''];
+}
+
+/** Records the starter this visitor picked. Once set it can't be changed. */
+function pkm_starter_pick(PDO $db, array $cfg, string $species): array
+{
+    if (empty($cfg['starter_ip_lock'])) return ['chosen' => $species];
+    $species = preg_replace('/[^a-z]/', '', strtolower($species)) ?? '';
+    [$trio, $chosen] = pkm_starter_row($db);
+    if (!is_array($trio)) throw new PkmError('Roll your starters first.', 400);
+    if ($chosen !== '') return ['chosen' => $chosen];
+    if (!in_array($species, $trio, true)) throw new PkmError('That starter was not offered.', 400);
+    pkm_starter_save($db, $trio, $species);
+    return ['chosen' => $species];
+}
+
 function pkm_handle(PDO $db, array $cfg, string $a, array $in): array
 {
     $now = time();
@@ -229,16 +294,24 @@ function pkm_handle(PDO $db, array $cfg, string $a, array $in): array
         case 'hello':
             return ['name' => 'Pokémon Battle server', 'version' => PKM_API_VERSION, 'time' => $now];
 
+        case 'starter_get':
+            return pkm_starter_get($db, $cfg);
+
+        case 'starter_pick':
+            return pkm_starter_pick($db, $cfg, (string)($in['species'] ?? ''));
+
         case 'replay_get':
             return pkm_replay_get($db, (string)($in['id'] ?? ''));
 
         case 'register':
             if (!$cfg['allow_register']) throw new PkmError('New accounts are closed right now.', 403);
             pkm_rate($db, 'reg', (int)$cfg['register_per_hour'], 3600);
+            $maxIp = (int)$cfg['max_accounts_per_ip'];
+            if ($maxIp > 0 && pkm_count($db, 'SELECT COUNT(*) FROM pkm_players WHERE reg_ip = ?', [pkm_reg_ip()]) >= $maxIp) throw new PkmError('Too many accounts were made from this connection. Use your link code to sign in to your existing account instead.', 429);
             $sec = bin2hex(random_bytes(32));
             $name = pkm_clean_name($in['name'] ?? '');
             try { pkm_check_name($db, $name); } catch (PkmError $e) { $name = 'Trainer' . random_int(100, 999); }
-            $db->prepare('INSERT INTO pkm_players (sec_hash, name, created, last_seen) VALUES (?, ?, ?, ?)')->execute([hash('sha256', $sec), $name, $now, $now]);
+            $db->prepare('INSERT INTO pkm_players (sec_hash, name, created, last_seen, reg_ip) VALUES (?, ?, ?, ?, ?)')->execute([hash('sha256', $sec), $name, $now, $now, pkm_reg_ip()]);
             return ['pid' => (int)$db->lastInsertId(), 'sec' => $sec, 'name' => $name];
     }
 
@@ -266,6 +339,7 @@ function pkm_handle(PDO $db, array $cfg, string $a, array $in): array
             return ['trades' => $rows];
         }
         case 'trade_create': {
+            pkm_trade_gate($db, $cfg, $me);
             $mon = pkm_clean_mon($in['mon'] ?? null);
             $want = pkm_slug($in['want'] ?? '');
             if (pkm_count($db, 'SELECT COUNT(*) FROM pkm_trades WHERE owner = ? AND status = ?', [$pid, 'open']) >= (int)$cfg['max_open_trades']) throw new PkmError('You already have the most open offers allowed. Cancel one first.');
@@ -282,8 +356,11 @@ function pkm_handle(PDO $db, array $cfg, string $a, array $in): array
             $db->commit();
             return ['mon' => pkm_mon_out($r['mon'])];
         }
+        // 4.7: making an offer for a GTS Pokémon doesn't finish the trade. The owner sees both Pokémon and has to confirm (trade_confirm).
         case 'trade_accept': {
+            pkm_trade_gate($db, $cfg, $me);
             $mon = pkm_clean_mon($in['mon'] ?? null);
+            if (pkm_count($db, "SELECT COUNT(*) FROM pkm_trades WHERE taker = ? AND status = 'pending'", [$pid]) >= (int)$cfg['max_pending_offers']) throw new PkmError('You already have the most waiting offers allowed. Wait for an answer or take one back.');
             $db->beginTransaction();
             $st = $db->prepare('SELECT id, owner, mon, want FROM pkm_trades WHERE id = ? AND status = ?' . pkm_lock($db));
             $st->execute([(int)($in['id'] ?? 0), 'open']);
@@ -291,19 +368,17 @@ function pkm_handle(PDO $db, array $cfg, string $a, array $in): array
             if (!$r) { $db->rollBack(); throw new PkmError('That offer was already taken or cancelled.'); }
             if ((int)$r['owner'] === $pid) { $db->rollBack(); throw new PkmError("That's your own offer."); }
             if ($r['want'] !== null && $r['want'] !== $mon['s']) { $db->rollBack(); throw new PkmError('This trainer wants a ' . $r['want'] . '.'); }
-            $up = $db->prepare('UPDATE pkm_trades SET status = ?, taker = ?, taker_name = ?, taker_mon = ?, done_at = ? WHERE id = ? AND status = ?');
-            $up->execute(['done', $pid, $me['name'], json_encode($mon), $now, $r['id'], 'open']);
+            if (!empty($cfg['block_same_ip_trades']) && pkm_count($db, 'SELECT COUNT(*) FROM pkm_players a JOIN pkm_players b ON a.reg_ip = b.reg_ip WHERE a.id = ? AND b.id = ? AND a.reg_ip IS NOT NULL', [$pid, (int)$r['owner']]) > 0) { $db->rollBack(); throw new PkmError('Trades between accounts made from the same connection are turned off.'); }
+            $up = $db->prepare("UPDATE pkm_trades SET status = 'pending', taker = ?, taker_name = ?, taker_mon = ?, pending_at = ? WHERE id = ? AND status = 'open'");
+            $up->execute([$pid, $me['name'], json_encode($mon), $now, $r['id']]);
             if ($up->rowCount() !== 1) { $db->rollBack(); throw new PkmError('That offer was just taken.'); }
             $db->commit();
-            $on = $db->prepare('SELECT name FROM pkm_players WHERE id = ?');
-            $on->execute([(int)$r['owner']]);
-            pkm_log_trade($db, $pid, 'gts', $mon, pkm_mon_out($r['mon']), (string)$on->fetchColumn());
-            pkm_log_trade($db, (int)$r['owner'], 'gts', pkm_mon_out($r['mon']), $mon, $me['name']);
-            return ['mon' => pkm_mon_out($r['mon'])];
+            return ['pending' => true, 'id' => (int)$r['id']];
         }
         case 'trade_mine': {
-            $st = $db->prepare('SELECT id, mon, want, status, taker_name, taker_mon, created, done_at FROM pkm_trades WHERE owner = ? AND (status = ? OR (status = ? AND claimed = 0)) ORDER BY id DESC LIMIT 20');
-            $st->execute([$pid, 'open', 'done']);
+            pkm_trade_sweep($db);
+            $st = $db->prepare("SELECT id, mon, want, status, taker_name, taker_mon, created, done_at FROM pkm_trades WHERE owner = ? AND (status IN ('open', 'pending') OR (status = 'done' AND claimed = 0)) ORDER BY id DESC LIMIT 20");
+            $st->execute([$pid]);
             $rows = [];
             foreach ($st->fetchAll() as $r) $rows[] = ['id' => (int)$r['id'], 'mon' => pkm_mon_out($r['mon']), 'want' => $r['want'], 'status' => $r['status'], 'taker' => $r['taker_name'], 'got' => pkm_mon_out($r['taker_mon']), 'created' => (int)$r['created']];
             return ['trades' => $rows];
@@ -346,6 +421,7 @@ function pkm_handle(PDO $db, array $cfg, string $a, array $in): array
 
         // ---------- Wonder Trade ----------
         case 'wonder_send': {
+            pkm_trade_gate($db, $cfg, $me);
             $mon = pkm_clean_mon($in['mon'] ?? null);
             $db->beginTransaction();
             $st = $db->prepare('SELECT w.id, w.mon, p.name FROM pkm_wonder w JOIN pkm_players p ON p.id = w.owner WHERE w.matched = 0 AND w.owner <> ? AND p.banned = 0 ORDER BY w.id ASC LIMIT 1' . pkm_lock($db));
@@ -402,6 +478,10 @@ function pkm_handle(PDO $db, array $cfg, string $a, array $in): array
     $r = pkm_handle_more($db, $cfg, $a, $in, $me);
     if ($r !== null) return $r;
     $r = pkm_handle_extra($db, $cfg, $a, $in, $me);
+    if ($r !== null) return $r;
+    $r = pkm_handle_safety($db, $cfg, $a, $in, $me);
+    if ($r !== null) return $r;
+    $r = pkm_handle_coop($db, $cfg, $a, $in, $me);
     if ($r !== null) return $r;
     throw new PkmError('Unknown action.', 404);
 }

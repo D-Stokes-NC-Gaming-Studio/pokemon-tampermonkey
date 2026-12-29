@@ -3,6 +3,12 @@
 Windows app (no browser). Download `Pokemon.Battle.Setup.exe` from the release and run it. The app updates itself.
 Each section below is the text of that GitHub release.
 
+## 2.19.1
+**Node server by default.**
+- The game now uses the new Node server (https://a819b3tm44.c44.airoapp.ai) without any setup.
+- If Node is down, slow or sends a wrong page, the game uses the PHP server instead, and tries Node again after 2 minutes.
+- Settings > Server address: leave it empty for Node with PHP backup, or type php to use only the PHP server.
+
 ## 2.19.0
 **Battle room update.**
 - **One room per region.** Nine themed maps: Kanto town, Johto shrine, Hoenn lake and palms, Sinnoh snow, Unova city blocks, Kalos hedge garden, Alola beach, Galar fields, Paldea desert. Pick one with the Region button.

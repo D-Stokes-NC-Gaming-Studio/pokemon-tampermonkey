@@ -15,6 +15,12 @@ Options -Indexes
 <Files "extra.php">
   Require all denied
 </Files>
+<Files "safety.php">
+  Require all denied
+</Files>
+<Files "coop.php">
+  Require all denied
+</Files>
 <Files "lib.php">
   Require all denied
 </Files>

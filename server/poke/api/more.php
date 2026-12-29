@@ -313,6 +313,7 @@ function pkm_handle_more(PDO $db, array $cfg, string $a, array $in, array $me): 
         case 'home_send': {
             $to = (int)($in['to'] ?? 0);
             if (!pkm_is_friend($db, $pid, $to)) throw new PkmError('You can only send to friends.');
+            pkm_trade_gate($db, $cfg, $me);
             $mon = pkm_clean_mon($in['mon'] ?? null);
             if (pkm_count($db, 'SELECT COUNT(*) FROM pkm_home WHERE from_name IS NOT NULL AND owner = ? AND created > ?', [$to, $now - 86400]) >= 20) throw new PkmError("Your friend's Home is getting a lot of Pokémon today. Try tomorrow.");
             if (pkm_count($db, 'SELECT COUNT(*) FROM pkm_home WHERE owner = ?', [$to]) >= (int)$cfg['max_home']) throw new PkmError("Your friend's Home box is full.");

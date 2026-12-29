@@ -7,12 +7,12 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Pokemon Battle Setup")]
-[assembly: AssemblyVersion("2.19.0.0")]
+[assembly: AssemblyVersion("2.19.1.0")]
 
 static class Setup
 {
     const string AppName = "Pokemon Battle";
-    const string Version = "2.19.0";
+    const string Version = "2.19.1";
     const string UninstKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\PokemonBattleNative";
     static string InstallDir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\PokemonBattle"); } }
     static string StartMenu { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppName + ".lnk"); } }
@@ -111,7 +111,7 @@ class SetupForm : Form
         Pen p = new Pen(Color.FromArgb(25, 25, 35), 4); g.DrawEllipse(p, r); g.DrawLine(p, r.X, r.Y + 23, r.Right, r.Y + 23);
         g.FillEllipse(Brushes.White, 37, 33, 16, 16); g.DrawEllipse(p, 37, 33, 16, 16);
         g.DrawString("POKEMON BATTLE", new Font("Segoe UI", 16f, FontStyle.Bold), Brushes.White, 82, 16);
-        g.DrawString("Setup  v2.19.0", new Font("Segoe UI", 9f), new SolidBrush(Color.FromArgb(255, 153, 0)), 84, 48);
+        g.DrawString("Setup  v2.19.1", new Font("Segoe UI", 9f), new SolidBrush(Color.FromArgb(255, 153, 0)), 84, 48);
     }
     void Go(object s, EventArgs e)
     {
